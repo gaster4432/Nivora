@@ -1,3 +1,8 @@
+/**
+ * Nivora — src/main/tabs.js
+ * Copyright (c) 2026 Gaster 4432. Licensed under MIT.
+ * https://github.com/gaster4432/Nivora
+ */
 const { WebContentsView, BrowserView, Menu, clipboard } = require('electron');
 const path = require('path');
 const history = require('./history');

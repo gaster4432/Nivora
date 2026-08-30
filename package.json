@@ -1,17 +1,70 @@
 {
   "name": "nivora",
   "version": "0.1.0",
-  "description": "Nivora — Experimental Electron browser with unrestricted Node integration and AI DevTools Assistant",
+  "description": "Nivora — Experimental Electron browser with unrestricted Node integration and AI DevTools Assistant (Gaster 4432)",
   "main": "src/main/main.js",
   "type": "commonjs",
+  "bin": {
+    "nivora": "bin/nivora.js"
+  },
   "scripts": {
     "start": "electron .",
     "dev": "electron . --enable-logging",
     "test:mcp": "node src/mcp/test-mcp.js",
-    "build": "electron-builder"
+    "build": "electron-builder",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder",
+    "lint": "echo \"No linter configured\"",
+    "prepare": "echo \"Nivora prepared\""
   },
-  "author": "Cursed Browser Labs",
+  "author": "Gaster 4432 <archlinuxkid99@gmail.com> (https://github.com/gaster4432)",
+  "contributors": [
+    "Gaster 4432 <archlinuxkid99@gmail.com>"
+  ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gaster4432/Nivora.git"
+  },
+  "homepage": "https://github.com/gaster4432/Nivora#readme",
+  "bugs": {
+    "url": "https://github.com/gaster4432/Nivora/issues"
+  },
+  "keywords": [
+    "electron",
+    "browser",
+    "chromium",
+    "devtools",
+    "ai",
+    "assistant",
+    "mcp",
+    "node-integration",
+    "experimental",
+    "nivora",
+    "gaster4432"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "os": [
+    "win32",
+    "darwin",
+    "linux"
+  ],
+  "files": [
+    "src/**/*",
+    "config/**/*",
+    "assets/**/*",
+    "bin/**/*",
+    "README.md",
+    "LICENSE",
+    "NOTICE",
+    "CHANGELOG.md"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "dependencies": {
     "cors": "^2.8.5",
     "express": "^4.18.2"
@@ -21,9 +74,9 @@
     "electron-builder": "^25.0.0"
   },
   "build": {
-    "appId": "com.nivora.browser",
+    "appId": "com.gaster4432.nivora",
     "productName": "Nivora",
-    "copyright": "Copyright © 2026 Nivora",
+    "copyright": "Copyright © 2026 Gaster 4432. All rights reserved.",
     "directories": {
       "output": "dist",
       "buildResources": "assets"
@@ -61,6 +114,18 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Nivora"
+    },
+    "mac": {
+      "category": "public.app-category.utilities",
+      "icon": "assets/icon.png"
+    },
+    "linux": {
+      "category": "Utility",
+      "icon": "assets/icon.png",
+      "target": [
+        "AppImage",
+        "deb"
+      ]
     }
   },
   "allowScripts": {

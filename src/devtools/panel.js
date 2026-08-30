@@ -1,3 +1,8 @@
+/**
+ * Nivora — src/devtools/panel.js
+ * Copyright (c) 2026 Gaster 4432. Licensed under MIT.
+ * https://github.com/gaster4432/Nivora
+ */
 // Nivora Assistant Panel
 // Direct to OpenCode Inference (no localhost AI proxy) + MCP on localhost:49152 for browser tools
 // Stock DevTools untouched - we only ADD the Assistant panel

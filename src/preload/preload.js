@@ -1,3 +1,8 @@
+/**
+ * Nivora — src/preload/preload.js
+ * Copyright (c) 2026 Gaster 4432. Licensed under MIT.
+ * https://github.com/gaster4432/Nivora
+ */
 // preload.js - deliberately NOT sandboxing normal webpages
 // This preload is for browser-specific functionality but does not restrict Node
 // Since contextIsolation: false and nodeIntegration: true, webpages already have require()

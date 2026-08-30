@@ -1,3 +1,8 @@
+/**
+ * Nivora — src/main/bookmarks.js
+ * Copyright (c) 2026 Gaster 4432. Licensed under MIT.
+ * https://github.com/gaster4432/Nivora
+ */
 const fs = require('fs');
 const path = require('path');
 const { app } = require('electron');

@@ -1,3 +1,8 @@
+/**
+ * Nivora — src/mcp/server.js
+ * Copyright (c) 2026 Gaster 4432. Licensed under MIT.
+ * https://github.com/gaster4432/Nivora
+ */
 const express = require('express');
 const cors = require('cors');
 

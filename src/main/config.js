@@ -1,3 +1,8 @@
+/**
+ * Nivora — src/main/config.js
+ * Copyright (c) 2026 Gaster 4432. Licensed under MIT.
+ * https://github.com/gaster4432/Nivora
+ */
 const fs = require('fs');
 const path = require('path');
 
@@ -36,13 +41,21 @@ function resolveFileUrl(p) {
   return "file://" + path.resolve(p);
 }
 
+function ensureConfigDir() {
+  try { fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true }); } catch {}
+}
+
 function loadConfig() {
   let cfg = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
   try {
     if (fs.existsSync(CONFIG_PATH)) {
       const raw = fs.readFileSync(CONFIG_PATH, 'utf-8');
       const fileCfg = JSON.parse(raw);
-      // deep merge
+      cfg = deepMerge(cfg, fileCfg);
+    } else if (fs.existsSync(EXAMPLE_PATH)) {
+      // fallback to example when shipped config was removed or fresh npm install without config.json
+      const raw = fs.readFileSync(EXAMPLE_PATH, 'utf-8');
+      const fileCfg = JSON.parse(raw);
       cfg = deepMerge(cfg, fileCfg);
     }
   } catch (e) {
@@ -81,6 +94,7 @@ function deepMerge(target, source) {
 
 function saveConfig(cfg) {
   try {
+    ensureConfigDir();
     fs.writeFileSync(CONFIG_PATH, JSON.stringify(cfg, null, 2), 'utf-8');
     return true;
   } catch (e) {

@@ -19,7 +19,7 @@
     "startupPage": "nivora://new-tab",
     "newTabPage": "nivora://new-tab",
     "homepage": "nivora://new-tab",
-    "searchEngine": "https://duckduckgo.com/?q=%s",
+    "searchEngine": "https://example.com?q=%s",
     "downloadsPath": ""
   },
   "devtools": {

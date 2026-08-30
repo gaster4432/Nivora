@@ -1,0 +1,14 @@
+Nivora
+Copyright (c) 2026 Gaster 4432
+https://github.com/gaster4432/Nivora
+
+This project is licensed under the MIT License — see LICENSE for details.
+
+Third-party notices:
+- Electron (https://www.electronjs.org) — MIT License, Copyright (c) Electron Contributors
+- Express (https://expressjs.com) — MIT License, Copyright (c) TJ Holowaychuk et al.
+- cors — MIT License
+
+All trademarks belong to their respective owners. Nivora is an independent
+experimental browser and is not affiliated with Google, Chromium, or any
+third-party AI provider.

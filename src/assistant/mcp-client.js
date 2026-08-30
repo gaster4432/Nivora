@@ -1,3 +1,8 @@
+/**
+ * Nivora — src/assistant/mcp-client.js
+ * Copyright (c) 2026 Gaster 4432. Licensed under MIT.
+ * https://github.com/gaster4432/Nivora
+ */
 // mcp-client.js — translates MCP tools (localhost:3030) to OpenAI function definitions
 // Exactly one MCP server, locally, configurable, supports SSE where possible
 

@@ -1,0 +1,28 @@
+{
+  "ai": {
+    "baseUrl": "https://opencode.ai/inference/openai/v1",
+    "apiKey": "",
+    "model": "laguna-s-2.1-free",
+    "temperature": 0.1,
+    "maxTokens": 4096,
+    "reasoning": {
+      "enabled": true,
+      "display": true
+    }
+  },
+  "mcp": {
+    "url": "http://localhost:49152",
+    "transport": "sse",
+    "timeout": 10000
+  },
+  "browser": {
+    "startupPage": "nivora://new-tab",
+    "newTabPage": "nivora://new-tab",
+    "homepage": "nivora://new-tab",
+    "searchEngine": "https://duckduckgo.com/?q=%s",
+    "downloadsPath": ""
+  },
+  "devtools": {
+    "autoOpen": false
+  }
+}

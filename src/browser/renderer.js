@@ -1,3 +1,8 @@
+/**
+ * Nivora — src/browser/renderer.js
+ * Copyright (c) 2026 Gaster 4432. Licensed under MIT.
+ * https://github.com/gaster4432/Nivora
+ */
 // Browser UI renderer - Chrome-like, maximum effort
 const tabsEl = document.getElementById('tabs');
 const newTabBtn = document.getElementById('new-tab-btn');

@@ -1,3 +1,8 @@
+/**
+ * Nivora — src/preload/browser-preload.js
+ * Copyright (c) 2026 Gaster 4432. Licensed under MIT.
+ * https://github.com/gaster4432/Nivora
+ */
 const { ipcRenderer, contextBridge } = require('electron');
 
 // Browser UI preload - exposed to chrome UI (index.html)

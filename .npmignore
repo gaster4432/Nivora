@@ -1,0 +1,28 @@
+# Nivora .npmignore — Gaster 4432, MIT 2026
+# `files` in package.json is the allowlist; this is extra safety.
+
+node_modules
+dist
+out
+.nivora
+logs
+*.log
+npm-debug.log*
+.cache
+.parcel-cache
+.next
+.nuxt
+.docusaurus
+.serverless
+coverage
+.nyc_output
+.env
+.env.*
+!.env.example
+.git
+.github
+.vscode
+.idea
+*.tgz
+.DS_Store
+Thumbs.db

@@ -1,3 +1,8 @@
+/**
+ * Nivora — src/main/main.js
+ * Copyright (c) 2026 Gaster 4432. Licensed under MIT.
+ * https://github.com/gaster4432/Nivora
+ */
 const { app, BrowserWindow, ipcMain, session, Menu, shell, dialog, globalShortcut, protocol, net } = require('electron');
 const path = require('path');
 const fs = require('fs');

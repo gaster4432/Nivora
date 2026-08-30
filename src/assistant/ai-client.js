@@ -1,3 +1,8 @@
+/**
+ * Nivora — src/assistant/ai-client.js
+ * Copyright (c) 2026 Gaster 4432. Licensed under MIT.
+ * https://github.com/gaster4432/Nivora
+ */
 // ai-client.js — direct to OpenCode Zen, no localhost proxy
 // This module is also embedded in devtools/panel.js but kept here for project structure compliance
 // Architecture: Assistant DevTools Panel -> HTTPS -> https://opencode.ai/zen/v1/chat/completions (big-pickle)
