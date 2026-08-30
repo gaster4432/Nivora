@@ -1,0 +1,44 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Assistant — Nivora</title>
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+<div id="app">
+  <div class="header">
+    <h1>Assistant <span>· ling-3.0-flash-fin-free · <span id="model-label">ling-3.0-flash-fin-free</span></span> <span class="tag" id="mcp-status">MCP: connecting…</span></h1>
+    <div class="header-actions">
+      <button class="btn" id="clear-btn" title="Clear conversation">Clear</button>
+      <button class="btn" id="undo-btn" title="Undo last AI change">Undo AI Changes</button>
+    </div>
+  </div>
+
+  <div class="context" id="context">
+    <div class="row"><span class="label">URL:</span><span class="value" id="ctx-url">—</span></div>
+    <div class="row"><span class="label">Title:</span><span class="value" id="ctx-title">—</span></div>
+    <div class="row"><span class="label">Selected:</span><span class="value" id="ctx-sel">— (select in Elements panel, $0)</span><button id="ctx-refresh">Refresh</button></div>
+    <div class="row" style="font-size:10px; opacity:0.7">AI: <span id="ctx-ai">https://opencode.ai/zen/v1/chat/completions</span> · MCP: <span id="ctx-mcp">http://localhost:3030</span></div>
+  </div>
+
+  <div id="messages"></div>
+
+  <div class="composer">
+    <div class="composer-row">
+      <textarea id="input" placeholder="Ask about page — e.g., 'Make the selected button blue' — Assistant will inspect via MCP tools then modify (reload to undo)"></textarea>
+      <div class="composer-actions">
+        <button class="btn" id="stop-btn" title="Stop generation" disabled>■</button>
+        <button class="btn primary" id="send-btn" title="Send (Enter)">➤</button>
+      </div>
+    </div>
+    <div style="font-size:10px; color:var(--muted); display:flex; justify-content:space-between;">
+      <span>Enter to send · Shift+Enter for newline · Tools: <span id="tool-count">…</span> · Streaming SSE with tool accumulation</span>
+      <span id="status">Ready</span>
+    </div>
+  </div>
+</div>
+
+<script src="panel.js"></script>
+</body>
+</html>

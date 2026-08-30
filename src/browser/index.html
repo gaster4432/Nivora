@@ -1,0 +1,164 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' data:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; connect-src 'self' https: http: ws:;">
+<title>Nivora</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="tab-bar">
+    <div class="tabs" id="tabs"></div>
+    <button id="new-tab-btn" title="New Tab (Ctrl+T)">+</button>
+    <div class="window-controls">
+      <button class="win-btn" id="minimize" title="Minimize">—</button>
+      <button class="win-btn" id="maximize" title="Maximize">□</button>
+      <button class="win-btn" id="close" title="Close">✕</button>
+    </div>
+  </div>
+
+  <div id="toolbar">
+    <div class="nav-group">
+      <button class="icon-btn" id="back" title="Back (Alt+Left)">←</button>
+      <button class="icon-btn" id="forward" title="Forward (Alt+Right)">→</button>
+      <button class="icon-btn" id="reload" title="Reload (Ctrl+R)">↻</button>
+      <button class="icon-btn" id="home" title="Home">⌂</button>
+    </div>
+    <div id="address-bar-wrap">
+      <span id="lock-icon">🔒</span>
+      <input id="address-bar" placeholder="Search DuckDuckGo or enter address" spellcheck="false">
+      <button class="icon-btn" id="star-btn" title="Bookmark this page">☆</button>
+    </div>
+    <div class="toolbar-right">
+      <button class="icon-btn" id="history-btn" title="History (Ctrl+H)">🕘</button>
+      <button class="icon-btn" id="bookmarks-btn" title="Bookmarks">★</button>
+      <button class="icon-btn" id="downloads-btn" title="Downloads">⭳</button>
+      <button class="icon-btn" id="devtools-btn" title="DevTools (F12)">⋈</button>
+      <button class="icon-btn" id="menu-btn" title="Menu">⋮</button>
+    </div>
+  </div>
+
+  <div id="bookmarks-bar"></div>
+
+  <div id="downloads-bar">
+    <span>⬇</span>
+    <div class="dl-info" id="dl-info">No downloads</div>
+    <button class="btn ghost" id="dl-dismiss" style="color:white; border-color:rgba(255,255,255,0.5)">Dismiss</button>
+  </div>
+
+  <div id="content-placeholder"></div>
+
+  <!-- History Modal -->
+  <div class="modal" id="history-modal">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h2>History</h2>
+        <button id="history-close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="search-row">
+          <input id="history-search" placeholder="Search history">
+          <button class="btn ghost" id="history-clear">Clear</button>
+        </div>
+        <div id="history-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bookmarks Modal -->
+  <div class="modal" id="bookmarks-modal">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h2>Bookmarks</h2>
+        <button id="bookmarks-close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="bookmarks-list"></div>
+        <div style="padding:16px 20px">
+          <h3 style="font-size:13px; margin-bottom:8px; color:var(--text-2)">Add bookmark</h3>
+          <div style="display:flex; gap:8px;">
+            <input id="bm-title" placeholder="Title">
+            <input id="bm-url" placeholder="https://...">
+            <button class="btn" id="bm-add">Add</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings / Config Modal -->
+  <div class="modal" id="settings-modal">
+    <div class="modal-box" style="width:780px">
+      <div class="modal-header">
+        <h2>Settings — Nivora</h2>
+        <button id="settings-close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="settings-grid">
+          <div style="display:flex; gap:8px; align-items:center; padding-bottom:8px; border-bottom:1px solid var(--border)">
+            <span style="font-size:12px; color:var(--text-2)">AI: Direct to OpenCode · </span><span class="tag">ling-3.0-flash-fin-free via https://opencode.ai/inference/openai/v1/chat/completions</span>
+            <span class="tag">No localhost proxy</span>
+          </div>
+
+          <div class="row">
+            <label>AI Base URL (locked)
+              <input id="cfg-baseUrl" placeholder="https://opencode.ai/inference/openai/v1" readonly style="background:var(--bg-2); color:var(--text-2);">
+            </label>
+            <label>Model (locked)
+              <input id="cfg-model" placeholder="ling-3.0-flash-fin-free" readonly style="background:var(--bg-2); color:var(--text-2);">
+            </label>
+          </div>
+          <div class="row">
+            <label>Temperature <input id="cfg-temp" type="text"></label>
+            <label>Max Tokens <input id="cfg-maxTokens" type="text"></label>
+          </div>
+          <div class="row">
+            <label>Reasoning Display
+              <select id="cfg-reasoning"><option value="true">Show</option><option value="false">Hide</option></select>
+            </label>
+            <label>MCP URL (locked)
+              <input id="cfg-mcpUrl" placeholder="http://localhost:49152" readonly style="background:var(--bg-2); color:var(--text-2);">
+              <span style="font-size:10px; color:var(--text-2)">MCP stays on localhost for page tools — separate from AI.</span>
+            </label>
+          </div>
+          <div class="row">
+            <label>Startup Page <input id="cfg-startup"></label>
+            <label>New Tab Page <input id="cfg-newtab"></label>
+          </div>
+          <div class="row">
+            <label>Search Engine (use %s for query) <input id="cfg-search"></label>
+          </div>
+          <div style="display:flex; gap:8px; justify-content:flex-end; padding-top:8px; border-top:1px solid var(--border)">
+            <button class="btn ghost" id="cfg-cancel">Cancel</button>
+            <button class="btn" id="cfg-save">Save & Reload</button>
+          </div>
+          <div style="font-size:11px; color:var(--text-2); line-height:1.4">
+            <strong>Deliberately Unrestricted:</strong> Pages run with <code>nodeIntegration: true, contextIsolation: false</code>. Try in console: <code>require('fs').readdirSync('.')</code> or <code>process.versions.electron</code>. This is experimental — most sites still work like Chrome but you get Node powers.
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- App Menu Dropdown -->
+  <div class="modal" id="menu-modal" style="background: transparent; place-items: start end; padding: 70px 12px 0 0;">
+    <div style="width:260px; background:var(--bg-2); border:1px solid var(--border); border-radius:12px; overflow:hidden; box-shadow:0 12px 24px rgba(0,0,0,0.4)">
+      <div style="padding:8px 0">
+        <div class="list-item" data-action="newtab">＋ New Tab <span style="margin-left:auto; font-size:11px; color:var(--text-2)">Ctrl+T</span></div>
+        <div class="list-item" data-action="newwindow">⧉ New Window</div>
+        <div class="list-item" data-action="history">🕘 History</div>
+        <div class="list-item" data-action="bookmarks">★ Bookmarks</div>
+        <div class="list-item" data-action="downloads">⭳ Downloads</div>
+        <div style="height:1px; background:var(--border); margin:6px 0"></div>
+        <div class="list-item" data-action="settings">⚙ Settings</div>
+        <div class="list-item" data-action="devtools">⋈ DevTools (F12)</div>
+        <div class="list-item" data-action="nodeTest">☠ Test Node Integration</div>
+        <div style="height:1px; background:var(--border); margin:6px 0"></div>
+        <div class="list-item" data-action="about">👁 About Nivora</div>
+      </div>
+    </div>
+  </div>
+
+<script src="renderer.js"></script>
+</body>
+</html>

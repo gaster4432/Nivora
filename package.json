@@ -1,0 +1,69 @@
+{
+  "name": "nivora",
+  "version": "0.1.0",
+  "description": "Nivora — Experimental Electron browser with unrestricted Node integration and AI DevTools Assistant",
+  "main": "src/main/main.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --enable-logging",
+    "test:mcp": "node src/mcp/test-mcp.js",
+    "build": "electron-builder"
+  },
+  "author": "Cursed Browser Labs",
+  "license": "MIT",
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.18.2"
+  },
+  "devDependencies": {
+    "electron": "^33.4.11",
+    "electron-builder": "^25.0.0"
+  },
+  "build": {
+    "appId": "com.nivora.browser",
+    "productName": "Nivora",
+    "copyright": "Copyright © 2026 Nivora",
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "src/**/*",
+      "!src/devtools/**/*",
+      "config/**/*",
+      "assets/icon.png",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "src/devtools",
+        "to": "nivora-assistant",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Nivora"
+    }
+  },
+  "allowScripts": {
+    "electron@33.4.11": true
+  }
+}
