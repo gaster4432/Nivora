@@ -1,140 +1,148 @@
 {
-    "name":  "nivora",
-    "version":  "0.1.0",
-    "description":  "Nivora — Experimental Electron browser with unrestricted Node integration, no sandbox, Google default search, cookies.txt import, and in-process OpenCode SDK Assistant (provider opencode, default opencode/seaglass-alpha-free)",
-    "main":  "src/main/main.js",
-    "type":  "commonjs",
-    "bin":  {
-                "nivora":  "bin/nivora.js"
-            },
-    "scripts":  {
-                    "start":  "electron .",
-                    "dev":  "electron . --enable-logging",
-                    "build":  "electron-builder",
-                    "pack":  "electron-builder --dir",
-                    "dist":  "electron-builder",
-                    "lint":  "node --check src/main/main.js \u0026\u0026 node --check src/main/tabs.js \u0026\u0026 node --check src/main/config.js \u0026\u0026 node --check src/main/cookies.js \u0026\u0026 node --check src/main/bookmarks.js \u0026\u0026 node --check src/main/history.js \u0026\u0026 node --check src/assistant/tools.js \u0026\u0026 node --check src/assistant/opencode.js \u0026\u0026 node --check src/devtools/panel.js \u0026\u0026 node --check src/browser/renderer.js \u0026\u0026 node --check scripts/fix-electron.js",
-                    "prepare":  "echo \"Nivora prepared\"",
-                    "postinstall":  "node scripts/fix-electron.js",
-                    "test":  "node --test",
-                    "install-extensions":  "node scripts/install-extensions.js"
-                },
-    "author":  "Gaster 4432 \u003carchlinuxkid99@gmail.com\u003e (https://github.com/gaster4432)",
-    "contributors":  [
-                         "Gaster 4432 \u003carchlinuxkid99@gmail.com\u003e"
-                     ],
-    "license":  "MIT",
-    "repository":  {
-                       "type":  "git",
-                       "url":  "git+https://github.com/gaster4432/Nivora.git"
-                   },
-    "homepage":  "https://github.com/gaster4432/Nivora#readme",
-    "bugs":  {
-                 "url":  "https://github.com/gaster4432/Nivora/issues"
-             },
-    "keywords":  [
-                     "electron",
-                     "browser",
-                     "chromium",
-                     "devtools",
-                     "ai",
-                     "assistant",
-                     "opencode",
-                     "opencode-sdk",
-                     "node-integration",
-                     "no-sandbox",
-                     "experimental",
-                     "nivora",
-                     "gaster4432"
-                 ],
-    "engines":  {
-                    "node":  "\u003e=18.0.0"
-                },
-    "os":  [
-               "win32",
-               "darwin",
-               "linux"
-           ],
-    "files":  [
-                  "src/**/*",
-                  "config/**/*",
-                  "assets/**/*",
-                  "bin/**/*",
-                  "README.md",
-                  "LICENSE",
-                  "NOTICE",
-                  "CHANGELOG.md"
-              ],
-    "publishConfig":  {
-                          "access":  "public",
-                          "registry":  "https://registry.npmjs.org/"
-                      },
-    "dependencies":  {
-                         "@opencode/client":  "^2.4.4",
-                         "@opencode/plugin":  "^2.4.4",
-                         "@opencode/sdk":  "^2.4.4"
-                     },
-    "devDependencies":  {
-                            "electron":  "^33.4.11",
-                            "electron-builder":  "^25.0.0"
-                        },
-    "build":  {
-                  "appId":  "com.gaster4432.nivora",
-                  "productName":  "Nivora",
-                  "copyright":  "Copyright © 2026 Gaster 4432. All rights reserved.",
-                  "directories":  {
-                                      "output":  "dist",
-                                      "buildResources":  "assets"
-                                  },
-                  "files":  [
-                                "src/**/*",
-                                "!src/devtools/**/*",
-                                "config/**/*",
-                                "assets/icon.png",
-                                "package.json"
-                            ],
-                  "extraResources":  [
-                                         {
-                                             "from":  "src/devtools",
-                                             "to":  "nivora-assistant",
-                                             "filter":  [
-                                                            "**/*"
-                                                        ]
-                                         }
-                                     ],
-                  "win":  {
-                              "target":  [
-                                             {
-                                                 "target":  "nsis",
-                                                 "arch":  [
-                                                              "x64"
-                                                          ]
-                                             }
-                                         ],
-                              "icon":  "assets/icon.png"
-                          },
-                  "nsis":  {
-                               "oneClick":  false,
-                               "allowToChangeInstallationDirectory":  true,
-                               "createDesktopShortcut":  true,
-                               "createStartMenuShortcut":  true,
-                               "shortcutName":  "Nivora"
-                           },
-                  "mac":  {
-                              "category":  "public.app-category.utilities",
-                              "icon":  "assets/icon.png"
-                          },
-                  "linux":  {
-                                "category":  "Utility",
-                                "icon":  "assets/icon.png",
-                                "target":  [
-                                               "AppImage",
-                                               "deb"
-                                           ]
-                            }
-              },
-    "allowScripts":  {
-                         "electron@33.4.11":  true,
-                         "@parcel/watcher@2.5.1":  true
-                     }
+  "name": "nivora",
+  "version": "0.1.0",
+  "description": "Nivora — Experimental Electron browser with unrestricted Node integration, no sandbox, Google default search, cookies.txt import, and in-process OpenCode SDK Assistant (provider opencode, default opencode/seaglass-alpha-free)",
+  "main": "src/main/main.js",
+  "type": "commonjs",
+  "bin": {
+    "nivora": "bin/nivora.js"
+  },
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --enable-logging",
+    "build": "electron-builder",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder",
+    "lint": "node --check src/main/main.js && node --check src/main/tabs.js && node --check src/main/config.js && node --check src/main/cookies.js && node --check src/main/bookmarks.js && node --check src/main/history.js && node --check src/assistant/tools.js && node --check src/assistant/opencode.js && node --check src/devtools/panel.js && node --check src/browser/renderer.js && node --check scripts/fix-electron.js",
+    "prepare": "echo \"Nivora prepared\"",
+    "postinstall": "node scripts/fix-electron.js",
+    "test": "node --test",
+    "install-extensions": "node scripts/install-extensions.js"
+  },
+  "author": "Gaster 4432 <archlinuxkid99@gmail.com> (https://github.com/gaster4432)",
+  "contributors": [
+    "Gaster 4432 <archlinuxkid99@gmail.com>"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gaster4432/Nivora.git"
+  },
+  "homepage": "https://github.com/gaster4432/Nivora#readme",
+  "bugs": {
+    "url": "https://github.com/gaster4432/Nivora/issues"
+  },
+  "keywords": [
+    "electron",
+    "browser",
+    "chromium",
+    "devtools",
+    "ai",
+    "assistant",
+    "opencode",
+    "opencode-sdk",
+    "node-integration",
+    "no-sandbox",
+    "experimental",
+    "nivora",
+    "gaster4432"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "os": [
+    "win32",
+    "darwin",
+    "linux"
+  ],
+  "files": [
+    "src/**/*",
+    "config/**/*",
+    "assets/**/*",
+    "bin/**/*",
+    "README.md",
+    "LICENSE",
+    "NOTICE",
+    "CHANGELOG.md"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "dependencies": {
+    "@opencode/client": "^2.4.4",
+    "@opencode/plugin": "^2.4.4",
+    "@opencode/sdk": "^2.4.4"
+  },
+  "devDependencies": {
+    "electron": "^33.4.11",
+    "electron-builder": "^25.0.0"
+  },
+  "build": {
+    "appId": "com.gaster4432.nivora",
+    "productName": "Nivora",
+    "copyright": "Copyright © 2026 Gaster 4432. All rights reserved.",
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "src/**/*",
+      "!src/devtools/**/*",
+      "config/**/*",
+      "assets/icon.png",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "src/devtools",
+        "to": "nivora-assistant",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "extensions",
+        "to": "extensions",
+        "filter": [
+          "**/*"
+        ],
+        "noEmpty": false
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Nivora"
+    },
+    "mac": {
+      "category": "public.app-category.utilities",
+      "icon": "assets/icon.png"
+    },
+    "linux": {
+      "category": "Utility",
+      "icon": "assets/icon.png",
+      "target": [
+        "AppImage",
+        "deb"
+      ]
+    }
+  },
+  "allowScripts": {
+    "electron@33.4.11": true,
+    "@parcel/watcher@2.5.1": true
+  }
 }
