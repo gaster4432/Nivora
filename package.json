@@ -106,8 +106,7 @@
         "to": "extensions",
         "filter": [
           "**/*"
-        ],
-        "noEmpty": false
+        ]
       }
     ],
     "win": {
