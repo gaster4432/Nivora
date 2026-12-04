@@ -118,7 +118,8 @@
           ]
         }
       ],
-      "icon": "assets/icon.png"
+      "icon": "assets/icon.png",
+      "signAndEditExecutable": false
     },
     "nsis": {
       "oneClick": false,
@@ -139,7 +140,8 @@
         "deb"
       ]
     },
-    "npmRebuild": false
+    "npmRebuild": false,
+    "signAndEditExecutable": false
   },
   "allowScripts": {
     "electron@33.4.11": true,
