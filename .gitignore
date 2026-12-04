@@ -138,3 +138,9 @@ dist
 # imported cookies
 cookies.txt
 
+
+# downloaded extensions (scripts/install-extensions.js)
+extensions/*
+!extensions/.gitkeep
+!extensions/README.md
+

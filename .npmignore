@@ -26,3 +26,6 @@ coverage
 *.tgz
 .DS_Store
 Thumbs.db
+
+extensions
+

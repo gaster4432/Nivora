@@ -120,22 +120,26 @@ function modelIdOf(m) { return m.id || m.modelID || m.modelId || ''; }
 async function listModels() {
   let models = [];
 
-  // 1) embedded @opencode/sdk
-  try { const oc = await getHost(); const res = await oc.model.list({}); models = modelListFrom(res); } catch {}
+  // 1) `@opencode/client` connected to a LOCAL OPENCODE SERVER.
+  //    `Service.ensure()` discovers an existing OpenCode service or STARTS one
+  //    (`opencode serve --service`) — this gives the full provider/model list
+  //    incl. every free `opencode/*` model and `opencode/*` models the user
+  //    added in OpenCode. No quota needed just to LIST models.
+  try {
+    const { OpenCode } = await import('@opencode/client');
+    const { Service } = await import('@opencode/client/service');
+    const ep = await Service.ensure();
+    const client = OpenCode.make({ baseUrl: ep.url, headers: Service.headers(ep) });
+    const res = await client.model.list({});
+    models = modelListFrom(res);
+  } catch {}
 
-  // 2) @opencode/client connected to the user's OpenCode service
+  // 2) embedded @opencode/sdk (in-process host)
   if (!models.length) {
-    try {
-      const { OpenCode } = await import('@opencode/client');
-      const { Service } = await import('@opencode/client/service');
-      const ep = await Service.ensure();
-      const client = OpenCode.make({ baseUrl: ep.url, headers: Service.headers(ep) });
-      const res = await client.model.list({});
-      models = modelListFrom(res);
-    } catch {}
+    try { const oc = await getHost(); const res = await oc.model.list({}); models = modelListFrom(res); } catch {}
   }
 
-  // 3) `opencode models` CLI (provider/model lines) — user explicitly uses this
+  // 3) `opencode models` CLI (provider/model lines)
   if (!models.length) {
     try {
       const { execFileSync } = require('child_process');
@@ -249,11 +253,11 @@ async function sendMessage(opts = {}) {
   await oc.sessions.prompt({ sessionID: sid, text: String(text ?? '') });
 
   // Wait for the agent to finish, then read back the last assistant message.
-  try { await (oc.experimental?.session?.wait?.({ sessionID: sid }) ?? oc.session.wait?.({ sessionID: sid })); } catch {}
+  try { await oc.experimental?.session?.wait?.({ sessionID: sid }); } catch {}
 
   let reply = '';
   try {
-    const msgs = await oc.session.message.list({ sessionID: sid, order: 'desc', limit: 8 });
+    const msgs = await oc.message.list({ sessionID: sid, order: 'desc', limit: 8 });   // `message` group, NOT session.message
     reply = extractAssistantText(msgs);
   } catch {}
 

@@ -34,11 +34,40 @@ let config;
 if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 
 // Helper for deprecated session.loadExtension -> session.extensions.loadExtension (Electron 44+)
-async function loadExtensionCompat(ses, extPath) {
+async function loadExtensionCompat(ses, extPath, options) {
   if (ses.extensions && typeof ses.extensions.loadExtension === 'function') {
-    return ses.extensions.loadExtension(extPath);
+    return ses.extensions.loadExtension(extPath, options);
   }
-  return ses.loadExtension(extPath);
+  return ses.loadExtension(extPath, options);
+}
+
+// Load bundled content-blocker extensions from extensions/ (MV2 uBlock Origin
+// classic + MV3 Remove Adblock Thing; see scripts/install-extensions.js).
+function findManifestDirs(dir, out = []) {
+  let entries;
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+  if (entries.some(e => e.name === 'manifest.json' && e.isFile())) { out.push(dir); return out; }
+  for (const e of entries) { if (e.isDirectory() && !e.name.startsWith('.')) findManifestDirs(path.join(dir, e.name), out); }
+  return out;
+}
+
+async function loadBundledExtensions(ses) {
+  const roots = [
+    path.join(__dirname, '../../extensions'),       // dev
+    path.join(process.resourcesPath || '', 'extensions') // packaged
+  ];
+  const loaded = [];
+  for (const root of roots) {
+    if (!root || !fs.existsSync(root)) continue;
+    for (const extPath of findManifestDirs(root)) {
+      try {
+        const ext = await loadExtensionCompat(ses, extPath, { allowFileAccess: true });
+        loaded.push(ext && ext.name ? ext.name : extPath);
+        console.log('[main] extension loaded:', (ext && ext.name) || extPath, 'mv', (ext && ext.manifest && ext.manifest.manifest_version) || '?');
+      } catch (e) { console.warn('[main] extension failed:', extPath, e.message); }
+    }
+  }
+  return loaded;
 }
 function getAllExtensionsCompat(ses) {
   if (ses.extensions && typeof ses.extensions.getAllExtensions === 'function') {
@@ -217,6 +246,9 @@ async function createWindow() {
   } catch (e) {
     console.warn('[main] DevTools extension pre-load failed', e.message);
   }
+
+  // Load bundled content blockers (uBlock Origin + Remove Adblock Thing).
+  try { await loadBundledExtensions(session.defaultSession); } catch (e) { console.warn('[main] bundled extensions failed', e.message); }
 
   const preloadBrowser = path.join(__dirname, '../preload/browser-preload.js');
 
