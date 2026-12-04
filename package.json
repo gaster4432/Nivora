@@ -138,7 +138,8 @@
         "AppImage",
         "deb"
       ]
-    }
+    },
+    "npmRebuild": false
   },
   "allowScripts": {
     "electron@33.4.11": true,
