@@ -140,8 +140,7 @@
         "deb"
       ]
     },
-    "npmRebuild": false,
-    "signAndEditExecutable": false
+    "npmRebuild": false
   },
   "allowScripts": {
     "electron@33.4.11": true,
