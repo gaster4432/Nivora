@@ -43,7 +43,7 @@ async function init() {
   } catch (e) {
     console.error('[renderer] getConfig failed', e);
     // fallback to defaults so browser still usable
-    config = { browser:{ homepage:'https://example.com', startupPage:'', searchEngine:'https://duckduckgo.com/?q=%s' }, ai:{}, mcp:{ url:'http://localhost:3030' } };
+    config = { browser:{ homepage:'nivora://new-tab', startupPage:'nivora://new-tab', newTabPage:'nivora://new-tab', searchEngine:'https://www.google.com/search?q=%s' }, assistant:{}, ai:{}, mcp:{} };
   }
   try {
     bookmarks = await api.getBookmarks();
@@ -64,7 +64,7 @@ function setupEvents() {
   backBtn.addEventListener('click', () => api.goBack(activeId));
   fwdBtn.addEventListener('click', () => api.goForward(activeId));
   reloadBtn.addEventListener('click', () => {
-    if (reloadBtn.textContent === '✕') api.invoke?.('tab:stop') || api.getTabs().then(()=> window.browserAPI && api.reload(activeId));
+    if (reloadBtn.textContent === '✕') { api.stop(activeId); reloadBtn.textContent='↻'; reloadBtn.title='Reload'; }
     else api.reload(activeId);
   });
   homeBtn.addEventListener('click', () => {
@@ -129,7 +129,7 @@ function setupEvents() {
 
   // Menu actions
   document.querySelectorAll('#menu-modal .list-item').forEach(el=>{
-    el.addEventListener('click', () => {
+    el.addEventListener('click', async () => {
       const act = el.dataset.action;
       toggleMenu(false);
       if (act==='newtab') api.createTab();
@@ -140,7 +140,9 @@ function setupEvents() {
       else if (act==='settings') openSettings();
       else if (act==='devtools') api.openDevTools();
       else if (act==='nodeTest') testNode();
-      else if (act==='about') alert('Nivora v0.1.0\nNodeIntegration: true, contextIsolation: false\nAI -> https://opencode.ai/zen/v1/chat/completions (big-pickle)\nMCP -> http://127.0.0.1:3030 (browser tools only)\n\nMost sites expect Chrome — we give them Chrome + Node. Try require("fs") in any page console.');
+      else if (act==='importCookies') { const r = await api.importCookies(); if (r && !r.canceled) alert(r.ok ? `Imported ${r.applied} cookies. Reload to apply.` : `Cookie import failed: ${r.error||''}`); }
+      else if (act==='importBookmarks') { const r = await api.importBookmarks(); if (r && !r.canceled) alert(r.ok ? `Imported ${r.added} bookmarks.` : `Bookmark import failed: ${r.error||''}`); }
+      else if (act==='about') alert('Nivora v0.1.0\nnodeIntegration: true, contextIsolation: false, sandbox: false\nAI -> OpenCode SDK (@opencode/sdk), provider "opencode", default opencode/seaglass-alpha-free\n22 browser tools dispatched in-process (no MCP server)\nSearch default: Google\n\nMost sites expect Chrome - we give them Chrome + Node. Try require("fs") in any page console.');
     });
   });
 
@@ -201,7 +203,7 @@ function renderTabs() {
     const div = document.createElement('div');
     div.className='tab' + (tab.id===activeId ? ' active':'') + (tab.loading?' loading':'');
     div.innerHTML = `
-      <div class="fav">${tab.favicon ? `<img src="${tab.favicon}" style="width:16px;height:16px;border-radius:3px;object-fit:cover">` : (tab.loading?'◌':'◉')}</div>
+      <div class="fav">${safeFavicon(tab.favicon) ? `<img src="${safeFavicon(tab.favicon)}" style="width:16px;height:16px;border-radius:3px;object-fit:cover">` : (tab.loading?'◌':'◉')}</div>
       <div class="title">${escapeHtml(tab.title || 'New Tab')}</div>
       <div class="close" title="Close">✕</div>
     `;
@@ -312,7 +314,7 @@ function loadBookmarksModal() {
   bookmarks.forEach(bm=>{
     const div = document.createElement('div');
     div.className='list-item';
-    div.innerHTML=`<div style="width:28px; height:28px; border-radius:6px; background:var(--bg-hover); display:grid; place-items:center">★</div><div style="flex:1"><div class="item-title">${escapeHtml(bm.title)}</div><div class="item-url">${escapeHtml(bm.url)}</div></div><button class="btn ghost" data-id="${bm.id}">Remove</button>`;
+    div.innerHTML=`<div style="width:28px; height:28px; border-radius:6px; background:var(--bg-hover); display:grid; place-items:center">★</div><div style="flex:1"><div class="item-title">${escapeHtml(bm.title)}</div><div class="item-url">${escapeHtml(bm.url)}</div></div><button class="btn ghost" data-id="${escapeHtml(bm.id)}">Remove</button>`;
     div.addEventListener('click', (e)=> { if(e.target.tagName==='BUTTON') return; api.navigate(activeId, bm.url); document.getElementById('bookmarks-modal').classList.remove('show'); });
     div.querySelector('button').addEventListener('click', async ()=> { await api.removeBookmark(bm.id); });
     el.appendChild(div);
@@ -321,43 +323,47 @@ function loadBookmarksModal() {
 
 async function openSettings() {
   config = await api.getConfig();
-  document.getElementById('cfg-baseUrl').value = 'https://opencode.ai/inference/openai/v1';
-  document.getElementById('cfg-model').value = 'ling-3.0-flash-fin-free';
-  document.getElementById('cfg-temp').value = config.ai.temperature ?? 0.7;
-  document.getElementById('cfg-maxTokens').value = config.ai.maxTokens ?? 4096;
-  document.getElementById('cfg-reasoning').value = String(!!config.ai.reasoning.display);
-  document.getElementById('cfg-mcpUrl').value = 'http://localhost:49152';
-  document.getElementById('cfg-startup').value = config.browser.startupPage || '';
-  document.getElementById('cfg-newtab').value = config.browser.newTabPage || '';
-  document.getElementById('cfg-search').value = config.browser.searchEngine || '';
+  const b = config.browser || {};
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ''; };
+  set('cfg-startup', b.startupPage || '');
+  set('cfg-newtab', b.newTabPage || '');
+  set('cfg-home', b.homepage || '');
+  set('cfg-search', b.searchEngine || 'https://www.google.com/search?q=%s');
+  set('cfg-downloads', b.downloadsPath || '');
   document.getElementById('settings-modal').classList.add('show');
 }
 async function saveConfig() {
+  // Send only what we edit; main merges (no clobbering of unspecified keys).
+  const val = (id) => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
   const newCfg = {
-    ai: {
-      baseUrl: 'https://opencode.ai/inference/openai/v1',
-      model: 'ling-3.0-flash-fin-free',
-      apiKey: '',
-      temperature: parseFloat(document.getElementById('cfg-temp').value) || 0.7,
-      maxTokens: parseInt(document.getElementById('cfg-maxTokens').value) || 4096,
-      reasoning: { enabled: true, display: document.getElementById('cfg-reasoning').value==='true' }
-    },
-    mcp: {
-      url: 'http://localhost:49152',
-      transport: 'sse',
-      timeout: 10000
-    },
     browser: {
-      startupPage: document.getElementById('cfg-startup').value.trim(),
-      newTabPage: document.getElementById('cfg-newtab').value.trim(),
-      searchEngine: document.getElementById('cfg-search').value.trim() || 'https://duckduckgo.com/?q=%s',
-      homepage: document.getElementById('cfg-startup').value.trim() || config.browser.homepage
+      startupPage: val('cfg-startup') || 'nivora://new-tab',
+      newTabPage: val('cfg-newtab') || 'nivora://new-tab',
+      homepage: val('cfg-home') || val('cfg-startup') || (config.browser && config.browser.homepage) || 'nivora://new-tab',
+      searchEngine: val('cfg-search') || 'https://www.google.com/search?q=%s',
+      downloadsPath: val('cfg-downloads')
     }
   };
   await api.saveConfig(newCfg);
   document.getElementById('settings-modal').classList.remove('show');
-  alert('Settings saved. Restart tab or browser to apply search/startup changes.');
+  alert('Settings saved.');
 }
+
+// Cookie import (Netscape cookies.txt) — restores sign-ins. Bound once.
+(function bindCookieImport(){
+  const btn = document.getElementById('cfg-import-cookies');
+  if (btn) btn.addEventListener('click', async () => {
+    const r = await api.importCookies();
+    if (r && r.canceled) return;
+    alert(r && r.ok ? `Imported ${r.applied} cookies (${r.skipped||0} skipped, ${r.failed||0} failed). Reload pages to apply.` : `Cookie import failed: ${r && r.error ? r.error : 'unknown'}`);
+  });
+  const bmBtn = document.getElementById('cfg-import-bookmarks');
+  if (bmBtn) bmBtn.addEventListener('click', async () => {
+    const r = await api.importBookmarks();
+    if (r && r.canceled) return;
+    alert(r && r.ok ? `Imported ${r.added} bookmarks.` : `Bookmark import failed: ${r && r.error ? r.error : 'unknown'}`);
+  });
+})();
 
 function toggleMenu(show) {
   const m = document.getElementById('menu-modal');
@@ -375,7 +381,8 @@ async function testNode() {
   alert('Node integration test: open DevTools (F12) on current tab, then in Console try:\n\nrequire("fs").readdirSync(".")\nrequire("child_process").execSync("echo nivora").toString()\nprocess.versions\nwindow.location.href\n\nBecause nodeIntegration:true + contextIsolation:false, page JS === Node.');
 }
 
-function escapeHtml(s) { return String(s).replace(/[&<>\"]/g, c=>({ '&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;' }[c])); }
+function escapeHtml(s) { return String(s).replace(/[&<>\"']/g, c=>({ '&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;','\'':'&#39;' }[c])); }
+function safeFavicon(u) { if (!u) return ''; return /^(https?:|data:image\/)/i.test(u) ? escapeHtml(u) : ''; }
 
 // Listen for bookmark/history updates from main
 if (window.browserAPI.onBookmarksUpdated) {

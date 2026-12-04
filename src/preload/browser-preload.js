@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld('browserAPI', {
   goBack: (id) => ipcRenderer.invoke('tab:back', id),
   goForward: (id) => ipcRenderer.invoke('tab:forward', id),
   reload: (id) => ipcRenderer.invoke('tab:reload', id),
+  stop: (id) => ipcRenderer.invoke('tab:stop', id),
+  duplicateTab: (id) => ipcRenderer.invoke('tab:duplicate', id),
   getTabs: () => ipcRenderer.invoke('tab:list'),
   getCurrentTab: () => ipcRenderer.invoke('tab:current'),
 
@@ -35,10 +37,25 @@ contextBridge.exposeInMainWorld('browserAPI', {
   getConfig: () => ipcRenderer.invoke('config:get'),
   saveConfig: (cfg) => ipcRenderer.invoke('config:save', cfg),
 
-  // MCP
-  getMcpUrl: () => ipcRenderer.invoke('mcp:url'),
   // Undo
   undo: () => ipcRenderer.invoke('page:undo'),
+
+  // Cookies
+  importCookies: () => ipcRenderer.invoke('cookies:import'),
+  clearCookies: () => ipcRenderer.invoke('cookies:clear'),
+
+  // Bookmarks import
+  importBookmarks: () => ipcRenderer.invoke('bookmarks:import'),
+
+  // Assistant (OpenCode SDK, in-process)
+  assistantModels: () => ipcRenderer.invoke('assistant:models'),
+  assistantDefaultModel: () => ipcRenderer.invoke('assistant:defaultModel'),
+  assistantSend: (payload) => ipcRenderer.invoke('assistant:send', payload),
+  assistantSubscribe: () => ipcRenderer.invoke('assistant:subscribe'),
+  assistantStop: () => ipcRenderer.invoke('assistant:stop'),
+  assistantTool: (name, args) => ipcRenderer.invoke('assistant:tool', { name, args }),
+  assistantTools: () => ipcRenderer.invoke('assistant:tools'),
+  onAssistantEvent: (cb) => ipcRenderer.on('assistant:event', (e, d) => cb(d)),
 
   // Layout
   reportLayout: (h) => ipcRenderer.send('ui:layout', { topHeight: h }),

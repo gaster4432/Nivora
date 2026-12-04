@@ -1,28 +1,13 @@
 {
-  "ai": {
-    "baseUrl": "https://opencode.ai/inference/openai/v1",
-    "apiKey": "",
-    "model": "laguna-s-2.1-free",
-    "temperature": 0.1,
-    "maxTokens": 4096,
-    "reasoning": {
-      "enabled": true,
-      "display": true
-    }
-  },
-  "mcp": {
-    "url": "http://localhost:49152",
-    "transport": "sse",
-    "timeout": 10000
+  "assistant": {
+    "model": { "providerID": "opencode", "id": "seaglass-alpha-free" }
   },
   "browser": {
     "startupPage": "nivora://new-tab",
     "newTabPage": "nivora://new-tab",
     "homepage": "nivora://new-tab",
-    "searchEngine": "https://example.com?q=%s",
+    "searchEngine": "https://www.google.com/search?q=%s",
     "downloadsPath": ""
   },
-  "devtools": {
-    "autoOpen": false
-  }
+  "devtools": { "autoOpen": false }
 }

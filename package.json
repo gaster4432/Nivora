@@ -1,7 +1,7 @@
 {
   "name": "nivora",
   "version": "0.1.0",
-  "description": "Nivora — Experimental Electron browser with unrestricted Node integration and AI DevTools Assistant (Gaster 4432)",
+  "description": "Nivora — Experimental Electron browser with unrestricted Node integration, no sandbox, Google default search, cookies.txt import, and in-process OpenCode SDK Assistant (provider opencode, default opencode/seaglass-alpha-free)",
   "main": "src/main/main.js",
   "type": "commonjs",
   "bin": {
@@ -10,12 +10,13 @@
   "scripts": {
     "start": "electron .",
     "dev": "electron . --enable-logging",
-    "test:mcp": "node src/mcp/test-mcp.js",
     "build": "electron-builder",
     "pack": "electron-builder --dir",
     "dist": "electron-builder",
-    "lint": "echo \"No linter configured\"",
-    "prepare": "echo \"Nivora prepared\""
+    "lint": "node --check src/main/main.js && node --check src/main/tabs.js && node --check src/main/config.js && node --check src/main/cookies.js && node --check src/main/bookmarks.js && node --check src/main/history.js && node --check src/assistant/tools.js && node --check src/assistant/opencode.js && node --check src/devtools/panel.js && node --check src/browser/renderer.js && node --check scripts/fix-electron.js",
+    "prepare": "echo \"Nivora prepared\"",
+    "postinstall": "node scripts/fix-electron.js",
+    "test": "node --test"
   },
   "author": "Gaster 4432 <archlinuxkid99@gmail.com> (https://github.com/gaster4432)",
   "contributors": [
@@ -37,8 +38,10 @@
     "devtools",
     "ai",
     "assistant",
-    "mcp",
+    "opencode",
+    "opencode-sdk",
     "node-integration",
+    "no-sandbox",
     "experimental",
     "nivora",
     "gaster4432"
@@ -66,8 +69,8 @@
     "registry": "https://registry.npmjs.org/"
   },
   "dependencies": {
-    "cors": "^2.8.5",
-    "express": "^4.18.2"
+    "@opencode/plugin": "^2.4.4",
+    "@opencode/sdk": "^2.4.4"
   },
   "devDependencies": {
     "electron": "^33.4.11",
@@ -129,6 +132,7 @@
     }
   },
   "allowScripts": {
-    "electron@33.4.11": true
+    "electron@33.4.11": true,
+    "@parcel/watcher@2.5.1": true
   }
 }

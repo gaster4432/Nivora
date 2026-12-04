@@ -19,7 +19,7 @@ function init() {
     } else {
       bookmarks = [
         { id: "1", title: "Example", url: "https://example.com" },
-        { id: "2", title: "DuckDuckGo", url: "https://duckduckgo.com" }
+        { id: "2", title: "Google", url: "https://www.google.com" }
       ];
       persist();
     }
@@ -30,7 +30,8 @@ function getAll() { return bookmarks; }
 
 function add(bm) {
   const id = Date.now().toString(36) + Math.random().toString(16).slice(2);
-  bookmarks.push({ id, ...bm });
+  const { id: _ignored, ...rest } = bm || {};   // never let caller override generated id
+  bookmarks.push({ ...rest, id });
   persist();
   return id;
 }

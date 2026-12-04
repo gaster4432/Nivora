@@ -2,1823 +2,388 @@
  * Nivora — src/devtools/panel.js
  * Copyright (c) 2026 Gaster 4432. Licensed under MIT.
  * https://github.com/gaster4432/Nivora
+ *
+ * Nivora Assistant (DevTools panel).
+ *
+ * Architecture: panel -> Electron main (IPC) -> in-process OpenCode SDK
+ * (@opencode/sdk, no HTTP listener) + 22 in-process browser tools. No MCP
+ * server, no localhost, no raw openai-compatible endpoint, no API key, no
+ * provider choice, no manual temperature. Model dropdown is populated live
+ * from the SDK, filtered to provider `opencode`, default
+ * `opencode/seaglass-alpha-free`, with per-model settings + reasoning-effort
+ * variants. Streams events back over `assistant:event`.
  */
-// Nivora Assistant Panel
-// Direct to OpenCode Inference (no localhost AI proxy) + MCP on localhost:49152 for browser tools
-// Stock DevTools untouched - we only ADD the Assistant panel
 
-const DEFAULTS = {
-  aiBaseUrl: "https://opencode.ai/inference/openai/v1",
-  model: "laguna-s-2.1-free",
-  apiKey: "",
-  temperature: 0.1,
-  maxTokens: 4096,
-  enableThinking: true,
-  reasoningDisplay: true,
-  mcpUrl: "http://localhost:49152",
-  mcpTransport: "sse"
+// ---------- IPC bridge ----------
+let ipcRenderer = null;
+try {
+  // DevTools panels in Electron run with Node available; fall back gracefully.
+  ipcRenderer = (window.require && window.require('electron') && window.require('electron').ipcRenderer) || null;
+} catch { ipcRenderer = null; }
+
+// `chrome.devtools.inspectedWindow.eval` bridge through the inspected page,
+// which runs with nodeIntegration + contextIsolation:false, so it can reach
+// `require('electron').ipcRenderer`. Used when the panel itself has no Node.
+function inspectedEvalInvoke(channel, payload) {
+  return new Promise((resolve, reject) => {
+    const code = `(async()=>{ try{ const {ipcRenderer}=require('electron'); const v=await ipcRenderer.invoke(${JSON.stringify(channel)}, ${JSON.stringify(payload ?? null)}); return {__ok:true, value:v}; }catch(e){ return {__ok:false, error: e && e.message ? e.message : String(e)}; } })()`;
+    try {
+      chrome.devtools.inspectedWindow.eval(code, (result, isException) => {
+        if (isException) return reject(new Error((isException && isException.value) || 'inspectedWindow.eval exception'));
+        if (result && result.__ok === false) return reject(new Error(result.error || 'ipc error'));
+        resolve(result ? result.value : undefined);
+      });
+    } catch (e) { reject(e); }
+  });
+}
+
+const api = {
+  async invoke(channel, payload) {
+    if (ipcRenderer) { try { return await ipcRenderer.invoke(channel, payload); } catch (e) { /* fall through to bridge */ } }
+    return inspectedEvalInvoke(channel, payload);   // inspected page has nodeIntegration + ipcRenderer
+  },
+  on(channel, cb) {
+    if (ipcRenderer) ipcRenderer.on(channel, (_e, d) => cb(d));
+    // when bridged via inspected page, events go to that page; `nivora.done` still returns via invoke
+  }
 };
 
-let cfg = { ...DEFAULTS };
-let mcpTools = []; // raw from MCP
-let openAiTools = []; // translated
-let messages = []; // {role, content, reasoning?, reasoning_content?, tool_calls?, tool_call_id?, name?}
+// ---------- State ----------
+const DEFAULT_MODEL = { providerID: 'opencode', id: 'seaglass-alpha-free' };
+let messages = [];            // {role, content, reasoning?, error?, tool_calls?}
 let isStreaming = false;
-let abortController = null;
+let sessionID = null;
+let models = [];
+let selectedModel = { ...DEFAULT_MODEL };   // Model.Ref {providerID,id,variant?}
+let modelOptions = {};        // per-model overrides (reasoning effort + any settings)
 
-// UI refs
-const messagesEl = document.getElementById('messages');
-const inputEl = document.getElementById('input');
-const sendBtn = document.getElementById('send-btn');
-const stopBtn = document.getElementById('stop-btn');
-const clearBtn = document.getElementById('clear-btn');
-const undoBtn = document.getElementById('undo-btn');
-const statusEl = document.getElementById('status');
-const modelLabel = document.getElementById('model-label');
-const mcpStatus = document.getElementById('mcp-status');
-const toolCountEl = document.getElementById('tool-count');
-const ctxUrl = document.getElementById('ctx-url');
-const ctxTitle = document.getElementById('ctx-title');
-const ctxSel = document.getElementById('ctx-sel');
-const ctxAi = document.getElementById('ctx-ai');
-const ctxMcp = document.getElementById('ctx-mcp');
+const SYSTEM_NOTE = 'You are Assistant in Nivora DevTools. You help inspect and modify the current webpage via in-process browser tools. Modifications are temporary DevTools-style; reload makes them disappear. Use tools to inspect then modify. Webpages run with Node.js integration. Be concise.';
 
-// Load config from localStorage (devtools extension storage)
-function loadCfg() {
-  try {
-    const saved = JSON.parse(
-      localStorage.getItem('nivora-assistant-cfg') || '{}'
-    );
-    cfg = { ...DEFAULTS, ...saved };
-  } catch {
-    cfg = { ...DEFAULTS };
-  }
+// ---------- UI refs ----------
+const $ = (id) => document.getElementById(id);
+const messagesEl = $('messages');
+const inputEl = $('input');
+const sendBtn = $('send-btn');
+const stopBtn = $('stop-btn');
+const clearBtn = $('clear-btn');
+const undoBtn = $('undo-btn');
+const statusEl = $('status');
+const mcpStatus = $('mcp-status');
+const toolCountEl = $('tool-count');
+const ctxUrl = $('ctx-url');
+const ctxTitle = $('ctx-title');
+const ctxSel = $('ctx-sel');
+const ctxAi = $('ctx-ai');
+const ctxMcp = $('ctx-mcp');
 
-  modelLabel.textContent = cfg.model;
-  ctxAi.textContent = cfg.aiBaseUrl + '/chat/completions';
-  ctxMcp.textContent = cfg.mcpUrl;
+// ---------- Model dropdown (dynamic) ----------
+let modelSelect = null;
+let modelSettingsEl = null;
+
+function ensureModelControls() {
+  if (modelSelect) return;
+  const headerActions = document.querySelector('.header-actions');
+  // model dropdown
+  const wrap = document.createElement('label');
+  wrap.style.cssText = 'font-size:11px;color:var(--muted);display:flex;gap:4px;align-items:center';
+  wrap.appendChild(document.createTextNode('Model '));
+  modelSelect = document.createElement('select');
+  modelSelect.id = 'model-select';
+  modelSelect.style.cssText = 'background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px 6px;font-size:11px;max-width:160px';
+  modelSelect.addEventListener('change', onModelChange);
+  wrap.appendChild(modelSelect);
+  headerActions.insertBefore(wrap, headerActions.firstChild);
+  // dynamic per-model settings container
+  modelSettingsEl = document.createElement('div');
+  modelSettingsEl.id = 'model-settings';
+  modelSettingsEl.style.cssText = 'padding:6px 14px;border-bottom:1px solid var(--border);background:#1e3a5f;display:flex;flex-wrap:wrap;gap:8px;font-size:11px;color:#d2e3fc';
+  document.getElementById('context').after(modelSettingsEl);
 }
 
-// MCP client - exactly one MCP server, locally, configurable
-async function fetchMcpTools() {
-  mcpStatus.textContent = 'MCP: connecting…';
-  mcpStatus.style.background = '#3c4043';
-
-  const base = cfg.mcpUrl.replace(/\/$/, '');
-
+async function loadModels() {
+  ensureModelControls();
   try {
-    // Try /tools first (our server)
-    let res = await fetch(base + '/tools', {
-      method: 'GET'
-    });
-
-    if (!res.ok) {
-      // Try POST /mcp JSON-RPC
-      res = await fetch(base + '/mcp', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'tools/list',
-          params: {}
-        })
-      });
+    const res = await api.invoke('assistant:models');
+    models = (res && res.models) || [];
+    // honor saved model
+    try {
+      const saved = JSON.parse(localStorage.getItem('nivora-assistant-model') || 'null');
+      if (saved && saved.providerID === 'opencode' && saved.id && models.some(m => m.id === saved.id)) selectedModel = saved;
+    } catch {}
+    if (!models.length && res && res.defaultModel) { /* keep default */ }
+    // ensure default present
+    if (!models.some(m => m.id === selectedModel.id)) {
+      if (models.length) selectedModel = { providerID: 'opencode', id: models[0].id };
+      else selectedModel = { ...DEFAULT_MODEL };
     }
-
-    let data;
-
-    if (res.ok) {
-      data = await res.json();
-    }
-
-    // Normalize
-    if (data && data.tools) {
-      mcpTools = data.tools;
-    } else if (data && data.result && data.result.tools) {
-      mcpTools = data.result.tools;
-    } else if (Array.isArray(data)) {
-      mcpTools = data;
-    } else {
-      mcpTools = [];
-    }
-
-    // Fallback to known tools if empty but server reachable
-    if (!mcpTools.length) {
-      const h = await fetch(base + '/health')
-        .then(r => r.json())
-        .catch(() => null);
-
-      if (h && h.tools) {
-        // Health says count but not list - keep empty but show count.
-      }
-    }
-
-    // Translate to OpenAI tool definitions
-    openAiTools = mcpTools.map(t => ({
-      type: 'function',
-      function: {
-        name: t.name,
-        description: t.description || '',
-        parameters:
-          t.inputSchema ||
-          t.input_schema || {
-            type: 'object',
-            properties: {},
-            required: []
-          }
-      }
-    }));
-
-    toolCountEl.textContent = openAiTools.length || mcpTools.length;
-
-    mcpStatus.textContent = `MCP: ${openAiTools.length} tools`;
-    mcpStatus.style.background = '#137333';
-    mcpStatus.style.color = 'white';
-
-    statusEl.textContent =
-      `MCP connected: ${openAiTools.length} browser tools`;
-
-    if (!openAiTools.length) {
-      mcpStatus.textContent = 'MCP: 0 tools (fallback)';
-      mcpStatus.style.background = '#e37400';
-    }
+    renderModelSelect();
+    renderModelSettings();
+    mcpStatus.textContent = models.length ? `opencode · ${models.length} models` : 'opencode · no models';
+    mcpStatus.style.background = models.length ? '#137333' : '#e37400';
   } catch (e) {
-    mcpTools = [];
-    openAiTools = [];
-
-    mcpStatus.textContent = 'MCP: offline';
+    mcpStatus.textContent = 'opencode · SDK error';
     mcpStatus.style.background = '#a50e0e';
-    mcpStatus.style.color = 'white';
-
-    toolCountEl.textContent = '0';
-
-    statusEl.textContent = 'MCP offline: ' + e.message;
-
-    console.warn('[Assistant] MCP fetch failed', e);
+    statusEl.textContent = 'Model list failed: ' + (e.message || e);
   }
 }
 
-async function callMcpTool(name, args) {
-  const base = cfg.mcpUrl.replace(/\/$/, '');
+function renderModelSelect() {
+  if (!modelSelect) return;
+  modelSelect.innerHTML = '';
+  if (!models.length) {
+    const o = document.createElement('option');
+    o.value = DEFAULT_MODEL.id; o.textContent = 'opencode/' + DEFAULT_MODEL.id + ' (default)';
+    modelSelect.appendChild(o);
+    return;
+  }
+  for (const m of models) {
+    const o = document.createElement('option');
+    o.value = m.id;
+    o.textContent = m.id + (m.id === DEFAULT_MODEL.id ? ' (default)' : '');
+    modelSelect.appendChild(o);
+  }
+  modelSelect.value = selectedModel.id;
+}
 
-  // Try direct /call endpoint
+function onModelChange() {
+  selectedModel = { providerID: 'opencode', id: modelSelect.value };
+  persistModel();
+  renderModelSettings();          // rebuild dynamic controls for this model
+  statusEl.textContent = 'Model: opencode/' + selectedModel.id;
+}
+
+function persistModel() {
+  try { localStorage.setItem('nivora-assistant-model', JSON.stringify(selectedModel)); } catch {}
+}
+
+function currentModel() { return models.find(m => m.id === selectedModel.id) || null; }
+
+function keyFor(m) { return 'opencode/' + m.id; }
+
+// Render *all* supported per-model settings generically + reasoning effort.
+function renderModelSettings() {
+  if (!modelSettingsEl) return;
+  modelSettingsEl.innerHTML = '';
+  const m = currentModel();
+  if (!m) { modelSettingsEl.style.display = 'none'; return; }
+  modelSettingsEl.style.display = 'flex';
+  const k = keyFor(m);
+  modelOptions[k] = modelOptions[k] || {};
+  const caps = m.capabilities || {};
+  const saved = (() => { try { return JSON.parse(localStorage.getItem('nivora-model-options') || '{}'); } catch { return {}; } })();
+  Object.assign(modelOptions[k], saved[k] || {});
+
+  // --- Reasoning effort / variant ---
+  const variants = Array.isArray(m.variants) ? m.variants : [];
+  const effortish = variants.length || caps.reasoning || (m.settings && Object.keys(m.settings).some(x => /reason|think/i.test(x)));
+  if (effortish) {
+    const lbl = document.createElement('label'); lbl.textContent = 'Reasoning effort ';
+    const sel = document.createElement('select');
+    sel.style.cssText = 'background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:2px 4px';
+    const none = document.createElement('option'); none.value = ''; none.textContent = '(default)'; sel.appendChild(none);
+    for (const v of variants) { const o = document.createElement('option'); o.value = v.id; o.textContent = v.id; sel.appendChild(o); }
+    // common effort names if model advertises reasoning but no variants
+    if (!variants.length) for (const e of ['low', 'medium', 'high', 'minimal', 'none']) { const o = document.createElement('option'); o.value = e; o.textContent = e; sel.appendChild(o); }
+    sel.value = selectedModel.variant || modelOptions[k].variant || modelOptions[k].reasoningEffort || '';
+    sel.addEventListener('change', () => { setModelOption(k, 'variant', sel.value || undefined); selectedModel.variant = sel.value || undefined; persistModel(); });
+    lbl.appendChild(sel); modelSettingsEl.appendChild(lbl);
+  }
+
+  // --- Temperature (only if model supports it; best effort, unset = default) ---
+  if (caps.temperature !== false) {
+    const lbl = document.createElement('label'); lbl.textContent = 'Temperature ';
+    const inp = document.createElement('input'); inp.type = 'number'; inp.step = '0.05'; inp.min = '0'; inp.max = '2'; inp.placeholder = 'default';
+    inp.style.cssText = 'width:70px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:2px 4px';
+    inp.value = modelOptions[k].temperature ?? '';
+    inp.addEventListener('change', () => setModelOption(k, 'temperature', inp.value === '' ? undefined : Number(inp.value)));
+    lbl.appendChild(inp); modelSettingsEl.appendChild(lbl);
+  }
+
+  // --- Max output tokens (bounded by limit.output) ---
+  {
+    const lbl = document.createElement('label'); lbl.textContent = 'Max tokens ';
+    const inp = document.createElement('input'); inp.type = 'number'; inp.min = '1'; inp.placeholder = 'default';
+    if (m.limit && m.limit.output) inp.max = String(m.limit.output);
+    inp.style.cssText = 'width:80px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:2px 4px';
+    inp.value = modelOptions[k].maxTokens ?? '';
+    inp.addEventListener('change', () => setModelOption(k, 'maxTokens', inp.value === '' ? undefined : Number(inp.value)));
+    lbl.appendChild(inp); modelSettingsEl.appendChild(lbl);
+  }
+
+  // --- Raw JSON advanced: every other model setting, best effort ---
+  {
+    const lbl = document.createElement('label'); lbl.textContent = 'Advanced (JSON) ';
+    const inp = document.createElement('input'); inp.type = 'text'; inp.placeholder = '{"reasoningEffort":"high", …}';
+    inp.style.cssText = 'min-width:150px;flex:1;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:2px 4px';
+    inp.value = JSON.stringify(modelOptions[k].extra || {});
+    inp.addEventListener('change', () => { try { setModelOption(k, 'extra', JSON.parse(inp.value || '{}')); inp.style.borderColor = 'var(--border)'; } catch { inp.style.borderColor = 'var(--red)'; } });
+    lbl.appendChild(inp); modelSettingsEl.appendChild(lbl);
+  }
+
+  // context info
+  if (m.limit && (m.limit.context || m.limit.output)) {
+    const info = document.createElement('span');
+    info.style.opacity = '0.7';
+    info.textContent = `ctx ${m.limit.context || '?'} · out ${m.limit.output || '?'}`;
+    modelSettingsEl.appendChild(info);
+  }
+}
+
+function setModelOption(k, key, val) {
+  modelOptions[k] = modelOptions[k] || {};
+  if (val === undefined) delete modelOptions[k][key]; else modelOptions[k][key] = val;
   try {
-    const res = await fetch(base + '/call', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        tool: name,
-        arguments: args
-      })
-    });
-
-    if (!res.ok) {
-      throw new Error('MCP /call ' + res.status);
-    }
-
-    const data = await res.json();
-
-    if (data.success) return data.result;
-    if (data.result) return data.result;
-    if (data.error) throw new Error(data.error);
-
-    return data;
-  } catch (e) {
-    // Try JSON-RPC fallback
-    try {
-      const res = await fetch(base + '/mcp', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: Date.now(),
-          method: 'tools/call',
-          params: {
-            name,
-            arguments: args
-          }
-        })
-      });
-
-      const data = await res.json();
-
-      if (data.result) {
-        // MCP returns content array
-        if (
-          data.result.content &&
-          data.result.content[0] &&
-          data.result.content[0].text
-        ) {
-          try {
-            return JSON.parse(data.result.content[0].text);
-          } catch {
-            return data.result.content[0].text;
-          }
-        }
-
-        return data.result;
-      }
-
-      if (data.error) {
-        throw new Error(data.error.message);
-      }
-    } catch (e2) {
-      throw e;
-    }
-
-    throw e;
-  }
+    const all = JSON.parse(localStorage.getItem('nivora-model-options') || '{}');
+    all[k] = modelOptions[k];
+    localStorage.setItem('nivora-model-options', JSON.stringify(all));
+  } catch {}
 }
 
-// Context helpers - get current tab info via inspectedWindow
-function getInspectedContext() {
-  return new Promise(resolve => {
+function modelRef() {
+  const k = 'opencode/' + selectedModel.id;
+  const opts = modelOptions[k] || {};
+  const ref = { providerID: 'opencode', id: selectedModel.id };
+  if (selectedModel.variant || opts.variant) ref.variant = selectedModel.variant || opts.variant;
+  return ref;
+}
+
+function modelOptionsPayload() {
+  const k = 'opencode/' + selectedModel.id;
+  return modelOptions[k] || {};
+}
+
+// ---------- Context ($0) ----------
+function inspectedEval(code) {
+  return new Promise((resolve) => {
     try {
-      const code = `(function(){
-        try {
-          const sel = (()=>{ 
-            try { 
-              return $0 ? {
-                html: ($0.outerHTML||'').slice(0,1200),
-                tag: $0.tagName.toLowerCase(),
-                id: $0.id,
-                className: $0.className,
-                text: ($0.innerText||'').slice(0,200)
-              } : null;
-            } catch(e) {
-              return { error: e.message };
-            }
-          })();
-
-          return {
-            url: location.href,
-            title: document.title,
-            domain: location.hostname,
-            frame: location.href,
-            selected: sel
-          };
-        } catch(e) {
-          return {
-            error: e.message,
-            url: location.href,
-            title: document.title
-          };
-        }
-      })()`;
-
-      chrome.devtools.inspectedWindow.eval(
-        code,
-        (result, isException) => {
-          if (isException) {
-            resolve({
-              url: 'unknown',
-              title: 'unknown',
-              selected: null,
-              error: isException.value || isException
-            });
-          } else {
-            resolve(result);
-          }
-        }
-      );
-    } catch (e) {
-      resolve({
-        url: 'unknown',
-        title: 'unknown',
-        error: e.message
-      });
-    }
+      chrome.devtools.inspectedWindow.eval(code, (result, isException) => resolve(isException ? null : result));
+    } catch { resolve(null); }
   });
 }
 
 async function refreshContext() {
-  const ctx = await getInspectedContext();
-
-  ctxUrl.textContent = ctx.url || '—';
-  ctxUrl.title = ctx.url || '';
-
-  ctxTitle.textContent = ctx.title || '—';
-  ctxTitle.title = ctx.title || '';
-
-  if (ctx.selected) {
-    if (ctx.selected.error) {
-      ctxSel.textContent = 'Error: ' + ctx.selected.error;
-    } else if (ctx.selected.html) {
-      ctxSel.textContent =
-        `<${ctx.selected.tag}> ` +
-        `${
-          ctx.selected.text
-            ? '"' + ctx.selected.text.slice(0, 60) + '"'
-            : ''
-        } ` +
-        `${ctx.selected.id ? '#' + ctx.selected.id : ''} ` +
-        `${
-          ctx.selected.className
-            ? '.' + ctx.selected.className.split(' ')[0]
-            : ''
-        }`.trim();
-    } else {
-      ctxSel.textContent = 'null';
-    }
-
-    ctxSel.title =
-      ctx.selected.html ||
-      JSON.stringify(ctx.selected).slice(0, 200);
-  } else {
-    ctxSel.textContent =
-      '— (select in Elements panel, $0)';
-  }
-
+  const ctx = await inspectedEval(`(function(){ try { const sel=(()=>{try{return $0?{html:($0.outerHTML||'').slice(0,1200),tag:$0.tagName.toLowerCase(),id:$0.id,className:(typeof $0.className==='string'?$0.className:''),text:($0.innerText||'').slice(0,200)}:null;}catch(e){return null;}})(); return {url:location.href,title:document.title,domain:location.hostname,selected:sel}; } catch(e){ return {url:location.href,title:document.title,selected:null}; } })()`) || {};
+  ctxUrl.textContent = ctx.url || '—'; ctxUrl.title = ctx.url || '';
+  ctxTitle.textContent = ctx.title || '—'; ctxTitle.title = ctx.title || '';
+  if (ctx.selected && ctx.selected.html) ctxSel.textContent = `<${ctx.selected.tag}> ${ctx.selected.text ? '"' + ctx.selected.text.slice(0, 60) + '"' : ''}`.trim();
+  else ctxSel.textContent = '— (select in Elements panel, $0)';
   return ctx;
 }
 
-// Rendering
-function scrollToBottom() {
-  messagesEl.scrollTop = messagesEl.scrollHeight;
-}
+// ---------- Rendering ----------
+function scrollToBottom() { messagesEl.scrollTop = messagesEl.scrollHeight; }
 
-function appendMessage(msg) {
-  const div = document.createElement('div');
+function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', '\'': '&#39;' }[c])); }
 
-  div.className =
-    'msg ' +
-    msg.role +
-    (msg.error ? ' error' : '') +
-    (msg.isStreaming ? ' streaming' : '');
-
-  let inner =
-    `<div class="role">${msg.role}` +
-    `${msg.isStreaming ? ' · streaming…' : ''}` +
-    `</div>`;
-
-  if (msg.reasoning && cfg.reasoningDisplay) {
-    inner +=
-      `<details class="reasoning" open>` +
-      `<summary>▾ Reasoning ` +
-      `<span style="opacity:0.6; font-size:10px;">(subdued)</span>` +
-      `</summary>` +
-      `<div class="body">${escapeHtml(msg.reasoning)}</div>` +
-      `</details>`;
-  }
-
-  if (msg.content) {
-    inner += `<div class="content">${formatContent(msg.content)}</div>`;
-  }
-
-  if (msg.tool_calls && msg.tool_calls.length) {
-    msg.tool_calls.forEach(tc => {
-      const argsStr =
-        typeof tc.function.arguments === 'string'
-          ? tc.function.arguments
-          : JSON.stringify(tc.function.arguments, null, 2);
-
-      const status =
-        tc._status ||
-        (msg.isStreaming ? 'running' : 'done');
-
-      const statusClass =
-        status === 'done'
-          ? 'done'
-          : status === 'error'
-          ? 'error'
-          : status === 'running'
-          ? 'running'
-          : 'pending';
-
-      inner +=
-        `<div class="tool-call">` +
-        `<div class="header">` +
-        `<span class="name">🔧 ${escapeHtml(tc.function.name)}</span>` +
-        `<span class="status ${statusClass}">${status}</span>` +
-        `</div>` +
-        `<div class="args">${escapeHtml(argsStr || '(no args)')}</div>` +
-        `${
-          tc._result
-            ? `<div class="result">↳ ${escapeHtml(
-                typeof tc._result === 'string'
-                  ? tc._result
-                  : JSON.stringify(tc._result, null, 2)
-              ).slice(0, 2000)}</div>`
-            : ''
-        }` +
-        `</div>`;
-    });
-  }
-
-  if (msg.tool_results) {
-    msg.tool_results.forEach(tr => {
-      inner +=
-        `<div class="tool-call">` +
-        `<div class="header">` +
-        `<span class="name">↳ Tool Result: ${escapeHtml(
-          tr.name || tr.tool_call_id || ''
-        )}</span>` +
-        `<span class="status done">done</span>` +
-        `</div>` +
-        `<div class="result">${escapeHtml(
-          typeof tr.content === 'string'
-            ? tr.content
-            : JSON.stringify(tr.content, null, 2)
-        ).slice(0, 3000)}</div>` +
-        `</div>`;
-    });
-  }
-
-  if (msg.error) {
-    inner +=
-      `<div style="margin-top:6px; color:var(--red); font-size:12px;">` +
-      `⚠ ${escapeHtml(msg.error)}` +
-      `</div>`;
-  }
-
-  div.innerHTML = inner;
-
-  return div;
+function formatContent(text) {
+  if (!text) return '';
+  let html = escapeHtml(text);
+  html = html.replace(/```(\w*)\n?([\s\S]*?)```/g, (m, lang, code) => `<pre><code>${code}</code></pre>`);
+  html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
+  html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  html = html.replace(/\n/g, '<br>');
+  return html;
 }
 
 function render() {
   messagesEl.innerHTML = '';
-
-  messages.forEach(m => {
-    const el = appendMessage(m);
-    messagesEl.appendChild(el);
-  });
-
+  for (const m of messages) {
+    const div = document.createElement('div');
+    div.className = 'msg ' + escapeHtml(m.role || 'assistant') + (m.error ? ' error' : '') + (m.isStreaming ? ' streaming' : '');
+    let inner = `<div class="role">${escapeHtml(m.role || 'assistant')}</div>`;
+    if (m.reasoning) inner += `<details class="reasoning" open><summary>▾ Reasoning</summary><div class="body">${escapeHtml(m.reasoning)}</div></details>`;
+    if (m.content) inner += `<div class="content">${formatContent(m.content)}</div>`;
+    if (m.tool_calls && m.tool_calls.length) {
+      for (const tc of m.tool_calls) {
+        inner += `<div class="tool-call"><div class="header"><span class="name">🔧 ${escapeHtml(tc.name || '')}</span><span class="status done">done</span></div></div>`;
+      }
+    }
+    if (m.error) inner += `<div style="margin-top:6px;color:var(--red);font-size:12px">⚠ ${escapeHtml(m.error)}</div>`;
+    div.innerHTML = inner;
+    messagesEl.appendChild(div);
+  }
   scrollToBottom();
 }
 
-function formatContent(text) {
-  if (!text) return '';
-
-  let html = escapeHtml(text);
-
-  // code blocks
-  html = html.replace(
-    /```(\w*)\n?([\s\S]*?)```/g,
-    (m, lang, code) =>
-      `<pre><code>${code}</code></pre>`
-  );
-
-  // inline code
-  html = html.replace(
-    /`([^`]+)`/g,
-    '<code>$1</code>'
-  );
-
-  // bold
-  html = html.replace(
-    /\*\*([^*]+)\*\*/g,
-    '<strong>$1</strong>'
-  );
-
-  // line breaks
-  html = html.replace(/\n/g, '<br>');
-
-  return html;
+// ---------- Event stream from main ----------
+function wireEvents() {
+  api.on('assistant:event', (ev) => { try { handleEvent(ev); } catch {} });
 }
 
-function escapeHtml(s) {
-  return String(s).replace(
-    /[&<>"]/g,
-    c => ({
-      '&': '&amp;',
-      '<': '&lt;',
-      '>': '&gt;',
-      '"': '&quot;'
-    }[c])
-  );
-}
-
-function showError(err, extra) {
-  const msg = {
-    role: 'assistant',
-    content: '',
-    error: String(err),
-    isStreaming: false
-  };
-
-  if (extra) {
-    msg.content = extra;
+function handleEvent(ev) {
+  if (!ev || !ev.type) return;
+  const t = ev.type;
+  // Nivora-level events
+  if (t === 'nivora.done') { finishStreaming(ev.reply); return; }
+  if (t === 'nivora.error') { failStreaming(ev.error); return; }
+  // OpenCode events: stream reasoning + text when recognizable; otherwise ignore.
+  const delta = ev.delta || ev.part || (ev.data && (ev.data.delta || ev.data.part)) || null;
+  const cur = currentAssistant();
+  if (delta && cur) {
+    if (typeof delta.text === 'string') cur.content += delta.text;
+    if (typeof delta.reasoning === 'string') cur.reasoning = (cur.reasoning || '') + delta.reasoning;
+    if (typeof delta.reasoningContent === 'string') cur.reasoning = (cur.reasoning || '') + delta.reasoningContent;
+    render();
   }
-
-  messages.push(msg);
-  render();
-
-  statusEl.textContent =
-    'Error: ' + String(err).slice(0, 100);
+  if (t.includes('tool') && cur) render();
 }
 
-// Chat logic - direct to OpenCode
+function currentAssistant() { for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role === 'assistant' && messages[i].isStreaming) return messages[i]; return null; }
+function finishStreaming(reply) { const cur = currentAssistant(); if (cur) { if (reply && !cur.content) cur.content = reply; cur.isStreaming = false; } isStreaming = false; sendBtn.disabled = false; stopBtn.disabled = true; statusEl.textContent = 'Ready'; render(); }
+function failStreaming(err) { const cur = currentAssistant(); if (cur) { cur.isStreaming = false; cur.error = err; } isStreaming = false; sendBtn.disabled = false; stopBtn.disabled = true; statusEl.textContent = 'Error'; render(); }
+
+// ---------- Send ----------
 async function sendUserMessage(text) {
-  if (!text.trim()) return;
-  if (isStreaming) return;
-
-  const trimmed = text.trim();
-
-  messages.push({
-    role: 'user',
-    content: trimmed
-  });
-
-  render();
-  inputEl.value = '';
-
-  // Ensure MCP tools fresh
-  if (!openAiTools.length) {
-    await fetchMcpTools();
-  }
-
-  const systemPrompt = `You are Assistant in Nivora DevTools. You help modify the current webpage like DevTools but via chat.
-- Webpages run with Node.js integration: require('fs'), require('path'), require('child_process') work in page context (experimental). Distinguish page JS from Electron main JS but don't impose fake restrictions.
-- You have MCP browser tools: use them to inspect then modify.
-- Don't send the entire page automatically; inspect via tools.
-- Current tab context will be appended automatically (URL, title, selected element).
-- Use get_selected_element or inspect_element to see what the user selected.
-- Modifications are temporary DevTools-style: reload makes them disappear.
-- Mention this if relevant.
-- For "Make this blue" when the user selected <button class="purchase">Buy</button>, inspect the selected element then set_style or add_css.
-- Provide concise, playful, technical answers.
-- Use tools when action is needed.
-- Reason carefully before tool calls and continue reasoning after tool results.`;
-
+  if (!text.trim() || isStreaming) return;
   const ctx = await refreshContext();
-
-  const contextMsg = `Context:
-- URL: ${ctx.url}
-- Title: ${ctx.title}
-- Domain: ${ctx.domain || '?'}
-- Selected element ($0): ${
-    ctx.selected
-      ? JSON.stringify(ctx.selected).slice(0, 1500)
-      : 'none (user has not selected element in Elements panel)'
-  }
-- Note: This is the currently selected browser tab.`;
-
-  // Build OpenAI-compatible messages
-  const apiMessages = [];
-
-  apiMessages.push({
-    role: 'system',
-    content: systemPrompt
-  });
-
-  for (const m of messages) {
-    if (m.role === 'user') {
-      apiMessages.push({
-        role: 'user',
-        content: m.content
-      });
-    } else if (m.role === 'assistant') {
-      const assistantMessage = {
-        role: 'assistant',
-        content: m.content || ''
-      };
-
-      // IMPORTANT:
-      // Preserve Laguna's reasoning_content for subsequent turns.
-      if (
-        m.reasoning_content &&
-        typeof m.reasoning_content === 'string'
-      ) {
-        assistantMessage.reasoning_content =
-          m.reasoning_content;
-      } else if (
-        m.reasoning &&
-        typeof m.reasoning === 'string'
-      ) {
-        assistantMessage.reasoning_content =
-          m.reasoning;
-      }
-
-      if (m.tool_calls && m.tool_calls.length) {
-        assistantMessage.tool_calls =
-          m.tool_calls.map(tc => ({
-            id: tc.id,
-            type: 'function',
-            function: {
-              name: tc.function.name,
-              arguments:
-                typeof tc.function.arguments === 'string'
-                  ? tc.function.arguments
-                  : JSON.stringify(tc.function.arguments)
-            }
-          }));
-      }
-
-      apiMessages.push(assistantMessage);
-
-      if (m.tool_results) {
-        m.tool_results.forEach(tr => {
-          apiMessages.push({
-            role: 'tool',
-            tool_call_id: tr.tool_call_id,
-            content:
-              typeof tr.content === 'string'
-                ? tr.content
-                : JSON.stringify(tr.content)
-          });
-        });
-      }
-    } else if (m.role === 'tool') {
-      apiMessages.push({
-        role: 'tool',
-        tool_call_id: m.tool_call_id,
-        content: m.content
-      });
-    }
-  }
-
-  // Inject current browser context into the latest user message
-  if (apiMessages.length >= 2) {
-    const lastUserIdx = apiMessages
-      .map((x, i) => (x.role === 'user' ? i : -1))
-      .filter(i => i >= 0)
-      .pop();
-
-    if (lastUserIdx !== undefined) {
-      apiMessages[lastUserIdx].content =
-        contextMsg +
-        '\n\nUser request: ' +
-        apiMessages[lastUserIdx].content;
-    }
-  }
-
-  // Create placeholder assistant message
-  const assistantMsg = {
-    role: 'assistant',
-    content: '',
-    reasoning: '',
-    reasoning_content: '',
-    tool_calls: [],
-    isStreaming: true
-  };
-
+  messages.push({ role: 'user', content: text.trim() });
+  const assistantMsg = { role: 'assistant', content: '', reasoning: '', isStreaming: true };
   messages.push(assistantMsg);
-  render();
-
-  isStreaming = true;
-  sendBtn.disabled = true;
-  stopBtn.disabled = false;
-
-  abortController = new AbortController();
-
-  statusEl.textContent =
-    'Streaming from ' + cfg.model + '…';
-
-  try {
-    await streamChat(
-      apiMessages,
-      assistantMsg
-    );
-  } catch (e) {
-    if (e.name === 'AbortError') {
-      assistantMsg.content += '\n\n[stopped]';
-      assistantMsg.isStreaming = false;
-      statusEl.textContent = 'Stopped';
-    } else {
-      assistantMsg.error = e.message;
-      assistantMsg.isStreaming = false;
-      showError(e.message || String(e));
-    }
-  } finally {
-    isStreaming = false;
-    assistantMsg.isStreaming = false;
-
-    sendBtn.disabled = false;
-    stopBtn.disabled = true;
-
-    render();
-
-    statusEl.textContent = 'Ready';
-  }
-}
-
-async function streamChat(apiMessages, assistantMsg) {
-  let currentMessages = [...apiMessages];
-  let loopCount = 0;
-
-  const maxLoops = 6;
-
-  while (loopCount < maxLoops) {
-    loopCount++;
-
-    const response =
-      await fetchOpenCode(
-        currentMessages,
-        true
-      );
-
-    const finish =
-      await handleSSEResponse(
-        response,
-        assistantMsg,
-        currentMessages
-      );
-
-    if (
-      finish.tool_calls &&
-      finish.tool_calls.length
-    ) {
-      const toolCalls = finish.tool_calls;
-
-      assistantMsg.tool_calls = toolCalls;
-      assistantMsg.isStreaming = false;
-
-      if (finish.content) {
-        assistantMsg.content = finish.content;
-      }
-
-      if (finish.reasoning) {
-        assistantMsg.reasoning = finish.reasoning;
-      }
-
-      // Store raw reasoning_content for future history
-      if (finish.reasoning_content) {
-        assistantMsg.reasoning_content =
-          finish.reasoning_content;
-      }
-
-      render();
-
-      statusEl.textContent =
-        `Executing ${toolCalls.length} tool(s)…`;
-
-      const toolResults = [];
-
-      for (const tc of toolCalls) {
-        let args = {};
-
-        try {
-          args = tc.function.arguments
-            ? JSON.parse(tc.function.arguments)
-            : {};
-        } catch (e) {
-          toolResults.push({
-            tool_call_id: tc.id,
-            name: tc.function.name,
-            content: JSON.stringify({
-              error:
-                'Invalid JSON arguments: ' +
-                e.message,
-              raw: tc.function.arguments
-            })
-          });
-
-          tc._status = 'error';
-          tc._result =
-            'Invalid JSON: ' + e.message;
-
-          continue;
-        }
-
-        tc._status = 'running';
-        render();
-
-        try {
-          const result =
-            await callMcpTool(
-              tc.function.name,
-              args
-            );
-
-          tc._status = 'done';
-          tc._result = result;
-
-          const contentStr =
-            typeof result === 'string'
-              ? result
-              : JSON.stringify(
-                  result,
-                  null,
-                  2
-                );
-
-          toolResults.push({
-            tool_call_id: tc.id,
-            name: tc.function.name,
-            content: contentStr
-          });
-        } catch (e) {
-          tc._status = 'error';
-          tc._result = e.message;
-
-          toolResults.push({
-            tool_call_id: tc.id,
-            name: tc.function.name,
-            content: JSON.stringify({
-              error: e.message
-            })
-          });
-        }
-
-        render();
-      }
-
-      // Add assistant tool-call turn to history
-      const assistantTurn = {
-        role: 'assistant',
-        content: finish.content || '',
-        tool_calls: toolCalls.map(tc => ({
-          id: tc.id,
-          type: 'function',
-          function: {
-            name: tc.function.name,
-            arguments:
-              tc.function.arguments
-          }
-        }))
-      };
-
-      // IMPORTANT:
-      // Preserve reasoning_content across tool turns.
-      if (finish.reasoning_content) {
-        assistantTurn.reasoning_content =
-          finish.reasoning_content;
-      } else if (finish.reasoning) {
-        assistantTurn.reasoning_content =
-          finish.reasoning;
-      }
-
-      currentMessages.push(
-        assistantTurn
-      );
-
-      for (const tr of toolResults) {
-        currentMessages.push({
-          role: 'tool',
-          tool_call_id: tr.tool_call_id,
-          content: tr.content
-        });
-      }
-
-      const nextAssistant = {
-        role: 'assistant',
-        content: '',
-        reasoning: '',
-        reasoning_content: '',
-        tool_calls: [],
-        isStreaming: true
-      };
-
-      messages.push(nextAssistant);
-
-      assistantMsg = nextAssistant;
-
-      render();
-
-      statusEl.textContent =
-        'Tool results sent — continuing…';
-
-      continue;
-    } else {
-      assistantMsg.isStreaming = false;
-
-      assistantMsg.content =
-        finish.content ||
-        assistantMsg.content;
-
-      if (finish.reasoning) {
-        assistantMsg.reasoning =
-          finish.reasoning;
-      }
-
-      if (finish.reasoning_content) {
-        assistantMsg.reasoning_content =
-          finish.reasoning_content;
-      }
-
-      render();
-      break;
-    }
-  }
-
-  if (loopCount >= maxLoops) {
-    showError(
-      'Tool loop limit reached'
-    );
-  }
-}
-
-async function fetchOpenCode(messages, stream) {
-  const url =
-    cfg.aiBaseUrl.replace(/\/$/, '') +
-    '/chat/completions';
-
-  const headers = {
-    'Content-Type': 'application/json'
-  };
-
-  if (
-    cfg.apiKey &&
-    cfg.apiKey.trim()
-  ) {
-    headers['Authorization'] =
-      'Bearer ' + cfg.apiKey.trim();
-  }
-
-  headers['X-Title'] = 'Nivora';
-
-  const body = {
-    model: cfg.model || 'laguna-s-2.1-free',
-    messages,
-    temperature: cfg.temperature,
-    max_tokens: cfg.maxTokens,
-    stream: !!stream,
-
-    // IMPORTANT:
-    // Explicitly enable Laguna thinking.
-    extra_body: {
-      chat_template_kwargs: {
-        enable_thinking:
-          cfg.enableThinking !== false
-      }
-    }
-  };
-
-  if (openAiTools.length) {
-    body.tools = openAiTools;
-    body.tool_choice = 'auto';
-  }
-
-  // Auto-retry with exponential backoff
-  let delay = 1000;
-  const maxRetries = 10;
-
-  for (
-    let attempt = 0;
-    attempt <= maxRetries;
-    attempt++
-  ) {
-    try {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-        signal:
-          abortController
-            ? abortController.signal
-            : undefined
-      });
-
-      if (!res.ok) {
-        const txt =
-          await res.text().catch(() => '');
-
-        const retryable =
-          res.status === 429 ||
-          res.status === 502 ||
-          res.status === 503 ||
-          res.status === 504 ||
-          res.status >= 500;
-
-        if (
-          retryable &&
-          attempt < maxRetries
-        ) {
-          statusEl.textContent =
-            `API ${res.status} — retry ${
-              attempt + 1
-            }/${maxRetries} in ${Math.round(
-              delay
-            )}ms…`;
-
-          await new Promise(r =>
-            setTimeout(r, delay)
-          );
-
-          delay = Math.min(
-            delay * 1.6,
-            16000
-          );
-
-          continue;
-        }
-
-        let msg =
-          `OpenCode API ${res.status}: ` +
-          txt.slice(0, 800);
-
-        if (res.status === 401) {
-          msg +=
-            '\n(Check API key or leave empty for a free model)';
-        }
-
-        if (res.status === 404) {
-          msg +=
-            '\n(Check Base URL)';
-        }
-
-        if (res.status === 429) {
-          msg +=
-            '\n(Free limit hit — will auto-retry with backoff)';
-        }
-
-        throw new Error(msg);
-      }
-
-      return res;
-    } catch (err) {
-      if (
-        err.name === 'AbortError'
-      ) {
-        throw err;
-      }
-
-      const isNetwork =
-        err.message &&
-        (
-          err.message.includes(
-            'Failed to fetch'
-          ) ||
-          err.message.includes(
-            'NetworkError'
-          ) ||
-          err.message.includes(
-            'fetch'
-          )
-        );
-
-      if (
-        (
-          isNetwork ||
-          err.message.startsWith(
-            'OpenCode API 5'
-          ) ||
-          err.message.includes('429')
-        ) &&
-        attempt < maxRetries
-      ) {
-        statusEl.textContent =
-          `Request failed (${err.message.slice(
-            0,
-            60
-          )}) — retry ${
-            attempt + 1
-          }/${maxRetries} in ${Math.round(
-            delay
-          )}ms…`;
-
-        await new Promise(r =>
-          setTimeout(r, delay)
-        );
-
-        delay = Math.min(
-          delay * 1.6,
-          16000
-        );
-
-        continue;
-      }
-
-      if (
-        attempt < maxRetries &&
-        err.message.includes(
-          'OpenCode API'
-        )
-      ) {
-        statusEl.textContent =
-          `Retrying ${
-            attempt + 1
-          }/${maxRetries}…`;
-
-        await new Promise(r =>
-          setTimeout(r, delay)
-        );
-
-        delay = Math.min(
-          delay * 1.6,
-          16000
-        );
-
-        continue;
-      }
-
-      throw err;
-    }
-  }
-}
-
-async function handleSSEResponse(
-  res,
-  assistantMsg,
-  currentMessages
-) {
-  if (!res.body) {
-    // Non-stream fallback
-    const data = await res.json();
-
-    const choice =
-      data.choices &&
-      data.choices[0];
-
-    const msg =
-      choice?.message || {};
-
-    assistantMsg.content =
-      msg.content || '';
-
-    let reasoning = '';
-
-    if (
-      msg.reasoning_content &&
-      typeof msg.reasoning_content === 'string'
-    ) {
-      reasoning =
-        msg.reasoning_content;
-    } else if (
-      msg.reasoning &&
-      typeof msg.reasoning === 'string'
-    ) {
-      reasoning =
-        msg.reasoning;
-    } else if (
-      Array.isArray(
-        msg.reasoning_details
-      )
-    ) {
-      reasoning =
-        msg.reasoning_details
-          .map(p => p.text || '')
-          .join('');
-    }
-
-    assistantMsg.reasoning =
-      reasoning;
-
-    // Preserve exact provider-style field
-    assistantMsg.reasoning_content =
-      reasoning;
-
-    if (msg.tool_calls) {
-      assistantMsg.tool_calls =
-        msg.tool_calls.map(tc => ({
-          id: tc.id,
-          type: 'function',
-          function: {
-            name:
-              tc.function?.name || '',
-            arguments:
-              tc.function?.arguments || ''
-          }
-        }));
-    }
-
-    return {
-      finish_reason:
-        choice?.finish_reason,
-      tool_calls:
-        assistantMsg.tool_calls,
-      content:
-        assistantMsg.content,
-      reasoning,
-      reasoning_content:
-        reasoning
-    };
-  }
-
-  const reader =
-    res.body.getReader();
-
-  const decoder =
-    new TextDecoder();
-
-  let buffer = '';
-  let content = '';
-  let reasoning = '';
-
-  const toolMap = new Map();
-
-  let finish_reason = null;
-
-  const flush = () => {
-    assistantMsg.content =
-      content;
-
-    if (reasoning) {
-      assistantMsg.reasoning =
-        reasoning;
-      assistantMsg.reasoning_content =
-        reasoning;
-    }
-
-    const tool_calls =
-      Array.from(toolMap.values())
-        .sort(
-          (a, b) =>
-            (a._idx || 0) -
-            (b._idx || 0)
-        )
-        .map(tc => ({
-          id:
-            tc.id ||
-            'call_' +
-              (tc._idx || 0),
-
-          type:
-            tc.type ||
-            'function',
-
-          function: {
-            name:
-              tc.function.name ||
-              '',
-
-            arguments:
-              tc.function.arguments ||
-              ''
-          },
-
-          _idx:
-            tc._idx,
-
-          _status:
-            tc._status
-        }));
-
-    assistantMsg.tool_calls =
-      tool_calls;
-
-    render();
+  render(); inputEl.value = '';
+  isStreaming = true; sendBtn.disabled = true; stopBtn.disabled = false; statusEl.textContent = 'Working…';
+
+  const contextPrefix = `Context:\n- URL: ${ctx.url || '?'}\n- Title: ${ctx.title || '?'}\n- Selected element ($0): ${ctx.selected ? JSON.stringify(ctx.selected).slice(0, 1500) : 'none'}\n\nUser request: `;
+  const payload = {
+    text: contextPrefix + text.trim(),
+    model: modelRef(),
+    sessionID,
+    options: modelOptionsPayload(),
+    directory: undefined
   };
 
   try {
-    while (true) {
-      const { done, value } =
-        await reader.read();
-
-      if (done) break;
-
-      buffer +=
-        decoder.decode(
-          value,
-          { stream: true }
-        );
-
-      const lines =
-        buffer.split('\n');
-
-      buffer =
-        lines.pop() || '';
-
-      for (
-        let line of lines
-      ) {
-        line = line.trim();
-
-        if (!line) continue;
-
-        if (
-          line.startsWith(
-            'data:'
-          )
-        ) {
-          line =
-            line
-              .slice(5)
-              .trim();
-        }
-
-        if (
-          line === '[DONE]'
-        ) {
-          finish_reason =
-            'stop';
-
-          continue;
-        }
-
-        if (
-          !line.startsWith('{')
-        ) {
-          continue;
-        }
-
-        try {
-          const evt =
-            JSON.parse(line);
-
-          const choice =
-            evt.choices &&
-            evt.choices[0];
-
-          if (!choice) {
-            continue;
-          }
-
-          if (
-            choice.finish_reason
-          ) {
-            finish_reason =
-              choice.finish_reason;
-          }
-
-          const delta =
-            choice.delta || {};
-
-          if (
-            delta.content
-          ) {
-            content +=
-              delta.content;
-          }
-
-          // Laguna / OpenAI reasoning
-          if (
-            typeof delta.reasoning_content ===
-              'string'
-          ) {
-            reasoning +=
-              delta.reasoning_content;
-          }
-
-          // Some compatible providers use `reasoning`
-          if (
-            typeof delta.reasoning ===
-            'string'
-          ) {
-            reasoning +=
-              delta.reasoning;
-          }
-
-          // Some APIs expose reasoning_details
-          if (
-            delta.reasoning_details
-          ) {
-            if (
-              Array.isArray(
-                delta.reasoning_details
-              )
-            ) {
-              for (
-                const part of
-                  delta.reasoning_details
-              ) {
-                if (
-                  part &&
-                  typeof part.text ===
-                    'string'
-                ) {
-                  reasoning +=
-                    part.text;
-                } else if (
-                  typeof part ===
-                  'string'
-                ) {
-                  reasoning +=
-                    part;
-                }
-              }
-            } else if (
-              typeof delta.reasoning_details ===
-              'string'
-            ) {
-              reasoning +=
-                delta.reasoning_details;
-            }
-          }
-
-          // Tool calls
-          if (
-            delta.tool_calls
-          ) {
-            for (
-              const tc of
-                delta.tool_calls
-            ) {
-              const idx =
-                tc.index ?? 0;
-
-              if (
-                !toolMap.has(idx)
-              ) {
-                toolMap.set(
-                  idx,
-                  {
-                    _idx: idx,
-                    id:
-                      tc.id || '',
-                    type:
-                      tc.type ||
-                      'function',
-                    function: {
-                      name:
-                        tc.function
-                          ?.name || '',
-                      arguments:
-                        tc.function
-                          ?.arguments ||
-                        ''
-                    }
-                  }
-                );
-              }
-
-              const cur =
-                toolMap.get(idx);
-
-              if (tc.id) {
-                cur.id =
-                  tc.id;
-              }
-
-              if (tc.type) {
-                cur.type =
-                  tc.type;
-              }
-
-              if (
-                tc.function
-              ) {
-                if (
-                  tc.function
-                    .name
-                ) {
-                  cur.function.name =
-                    tc.function.name;
-                }
-
-                if (
-                  tc.function
-                    .arguments
-                ) {
-                  cur.function.arguments +=
-                    tc.function.arguments;
-                }
-              }
-            }
-          }
-
-          flush();
-        } catch (e) {
-          // Ignore malformed/incomplete JSON chunks
-        }
-      }
-
-      if (
-        abortController &&
-        abortController.signal.aborted
-      ) {
-        throw new DOMException(
-          'Aborted',
-          'AbortError'
-        );
-      }
-    }
-  } finally {
-    reader.releaseLock();
-  }
-
-  // Process final partial buffer
-  if (buffer.trim()) {
-    let line =
-      buffer.trim();
-
-    if (
-      line.startsWith('data:')
-    ) {
-      line =
-        line.slice(5).trim();
-    }
-
-    if (
-      line &&
-      line !== '[DONE]' &&
-      line.startsWith('{')
-    ) {
-      try {
-        const evt =
-          JSON.parse(line);
-
-        const choice =
-          evt.choices &&
-          evt.choices[0];
-
-        if (choice) {
-          if (
-            choice.finish_reason
-          ) {
-            finish_reason =
-              choice.finish_reason;
-          }
-
-          const delta =
-            choice.delta || {};
-
-          if (
-            delta.content
-          ) {
-            content +=
-              delta.content;
-          }
-
-          if (
-            typeof delta.reasoning_content ===
-            'string'
-          ) {
-            reasoning +=
-              delta.reasoning_content;
-          }
-
-          if (
-            typeof delta.reasoning ===
-            'string'
-          ) {
-            reasoning +=
-              delta.reasoning;
-          }
-
-          if (
-            delta.reasoning_details
-          ) {
-            if (
-              Array.isArray(
-                delta.reasoning_details
-              )
-            ) {
-              for (
-                const part of
-                  delta.reasoning_details
-              ) {
-                if (
-                  part &&
-                  typeof part.text ===
-                    'string'
-                ) {
-                  reasoning +=
-                    part.text;
-                }
-              }
-            } else if (
-              typeof delta.reasoning_details ===
-              'string'
-            ) {
-              reasoning +=
-                delta.reasoning_details;
-            }
-          }
-
-          if (
-            delta.tool_calls
-          ) {
-            for (
-              const tc of
-                delta.tool_calls
-            ) {
-              const idx =
-                tc.index ?? 0;
-
-              if (
-                !toolMap.has(idx)
-              ) {
-                toolMap.set(
-                  idx,
-                  {
-                    _idx: idx,
-                    id:
-                      tc.id || '',
-                    type:
-                      'function',
-                    function: {
-                      name: '',
-                      arguments: ''
-                    }
-                  }
-                );
-              }
-
-              const cur =
-                toolMap.get(idx);
-
-              if (tc.id) {
-                cur.id =
-                  tc.id;
-              }
-
-              if (
-                tc.function?.name
-              ) {
-                cur.function.name =
-                  tc.function.name;
-              }
-
-              if (
-                tc.function
-                  ?.arguments
-              ) {
-                cur.function.arguments +=
-                  tc.function.arguments;
-              }
-            }
-          }
-        }
-      } catch {}
-    }
-  }
-
-  // Final state
-  assistantMsg.content =
-    content;
-
-  assistantMsg.reasoning =
-    reasoning;
-
-  // IMPORTANT:
-  // Keep provider-compatible reasoning field
-  assistantMsg.reasoning_content =
-    reasoning;
-
-  const finalToolCalls =
-    Array.from(
-      toolMap.values()
-    )
-      .sort(
-        (a, b) =>
-          a._idx - b._idx
-      )
-      .map(tc => ({
-        id:
-          tc.id ||
-          'call_' + tc._idx,
-
-        type: 'function',
-
-        function: {
-          name:
-            tc.function.name,
-          arguments:
-            tc.function.arguments
-        },
-
-        _idx:
-          tc._idx
-      }));
-
-  assistantMsg.tool_calls =
-    finalToolCalls;
-
-  if (
-    !finish_reason &&
-    finalToolCalls.length
-  ) {
-    finish_reason =
-      'tool_calls';
-  }
-
-  if (!finish_reason) {
-    finish_reason =
-      'stop';
-  }
-
-  return {
-    finish_reason,
-    tool_calls:
-      finalToolCalls,
-    content,
-    reasoning,
-    reasoning_content:
-      reasoning
-  };
+    const res = await api.invoke('assistant:send', payload);
+    if (res && res.sessionID) sessionID = res.sessionID;
+    if (!res || !res.ok) { failStreaming((res && res.error) || 'assistant error'); return; }
+    // `nivora.done` event usually finishes; ensure we settle here too.
+    finishStreaming(res.reply || '');
+  } catch (e) { failStreaming(e.message || String(e)); }
 }
 
-// UI events
-sendBtn.addEventListener(
-  'click',
-  () =>
-    sendUserMessage(
-      inputEl.value
-    )
-);
+// ---------- Wiring ----------
+sendBtn.addEventListener('click', () => sendUserMessage(inputEl.value));
+stopBtn.addEventListener('click', () => { try { api.invoke('assistant:stop'); } catch {} finishStreaming(''); });
+inputEl.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendUserMessage(inputEl.value); } });
+clearBtn.addEventListener('click', () => { if (confirm('Clear conversation?')) { messages = []; sessionID = null; render(); statusEl.textContent = 'Cleared'; } });
+undoBtn.addEventListener('click', async () => {
+  statusEl.textContent = 'Undoing…';
+  try { const res = await api.invoke('assistant:tool', { name: 'undo_ai_changes', args: {} }); const r = res && res.result; messages.push({ role: 'assistant', content: '↩ ' + (typeof r === 'string' ? r : JSON.stringify(r)) }); render(); statusEl.textContent = 'Undo'; }
+  catch (e) { messages.push({ role: 'assistant', content: '', error: 'Undo failed: ' + e.message }); render(); }
+});
+$('ctx-refresh').addEventListener('click', refreshContext);
 
-stopBtn.addEventListener(
-  'click',
-  () => {
-    if (
-      abortController
-    ) {
-      abortController.abort();
-    }
-  }
-);
-
-clearBtn.addEventListener(
-  'click',
-  () => {
-    if (
-      confirm(
-        'Clear conversation?'
-      )
-    ) {
-      messages = [];
-      render();
-      statusEl.textContent =
-        'Cleared';
-    }
-  }
-);
-
-undoBtn.addEventListener(
-  'click',
-  async () => {
-    statusEl.textContent =
-      'Undoing…';
-
-    try {
-      const res =
-        await callMcpTool(
-          'undo_ai_changes',
-          {}
-        );
-
-      const msg = {
-        role: 'assistant',
-        content: '',
-        tool_results: [
-          {
-            name:
-              'undo_ai_changes',
-            tool_call_id:
-              'undo',
-            content:
-              JSON.stringify(res)
-          }
-        ]
-      };
-
-      messages.push(msg);
-      render();
-
-      statusEl.textContent =
-        'Undo: ' +
-        JSON.stringify(
-          res
-        ).slice(0, 200);
-    } catch (e) {
-      showError(
-        'Undo failed: ' +
-          e.message
-      );
-    }
-  }
-);
-
-inputEl.addEventListener(
-  'keydown',
-  e => {
-    if (
-      e.key === 'Enter' &&
-      !e.shiftKey
-    ) {
-      e.preventDefault();
-      sendUserMessage(
-        inputEl.value
-      );
-    }
-  }
-);
-
-document
-  .getElementById(
-    'ctx-refresh'
-  )
-  .addEventListener(
-    'click',
-    refreshContext
-  );
-
-// Init
-loadCfg();
-fetchMcpTools();
-refreshContext();
-
-setInterval(
-  refreshContext,
-  1500
-);
-
-// Populate initial welcome
-if (!messages.length) {
-  messages.push({
-    role: 'assistant',
-    content:
-      'Nivora Assistant ready. Model **laguna-s-2.1-free** with thinking enabled via **https://opencode.ai/inference/openai/v1/chat/completions** (no localhost AI proxy, free tier no key needed). MCP browser tools on **http://localhost:49152** only for page control.\n\nTry:\n- Select an element in **Elements** panel ($0) then ask "Make this blue"\n- "Inspect the page and list buttons"\n- "Add a cat picture at the top"\n\nModifications are temporary — reload to undo. Use **Undo AI Changes** to revert stepwise.',
-    isStreaming: false
-  });
-
+// init
+(async () => {
+  ctxAi.textContent = 'OpenCode SDK · provider opencode';
+  ctxMcp.textContent = 'in-process (no MCP server)';
+  try { const t = await api.invoke('assistant:tools'); if (Array.isArray(t)) toolCountEl.textContent = t.length; } catch { toolCountEl.textContent = '22'; }
+  wireEvents();
+  try { await api.invoke('assistant:subscribe'); } catch {}
+  await loadModels();
+  refreshContext();
+  setInterval(refreshContext, 1500);
+  messages.push({ role: 'assistant', content: '**Nivora Assistant** ready. Provider **opencode**, default **opencode/seaglass-alpha-free**, choose any `opencode/*` model. 22 browser tools dispatched **in-process** (no MCP server). Reasoning-effort + model settings below. Modifications are temporary — reload to undo.' });
   render();
-}
+})();
 
-// Expose for debugging in panel console
-window._assistant = {
-  send: sendUserMessage,
-  refreshContext,
-  fetchMcpTools,
-  callMcpTool,
-  getCfg: () => cfg
-};
+window._assistant = { send: sendUserMessage, refreshContext, loadModels, callTool: (name, args) => api.invoke('assistant:tool', { name, args }) };

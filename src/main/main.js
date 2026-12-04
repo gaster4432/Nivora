@@ -3,6 +3,9 @@
  * Copyright (c) 2026 Gaster 4432. Licensed under MIT.
  * https://github.com/gaster4432/Nivora
  */
+// Ensure nodeIntegration warnings suppressed (we want it) — must be set before Electron reads it.
+process.env['ELECTRON_DISABLE_SECURITY_WARNINGS'] = 'true';
+
 const { app, BrowserWindow, ipcMain, session, Menu, shell, dialog, globalShortcut, protocol, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -18,14 +21,17 @@ const { loadConfig, saveConfig } = require('./config');
 const history = require('./history');
 const bookmarks = require('./bookmarks');
 const TabManager = require('./tabs');
-const mcp = require('../mcp/server');
+// In-process assistant + tools. No MCP server, no localhost socket, no CORS surface.
+const tools = require('../assistant/tools');
+const opencode = require('../assistant/opencode');
+const cookies = require('./cookies');
 
 let win;
 let tabManager;
 let config;
 
 // Single instance
-if (!app.requestSingleInstanceLock()) app.quit();
+if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 
 // Helper for deprecated session.loadExtension -> session.extensions.loadExtension (Electron 44+)
 async function loadExtensionCompat(ses, extPath) {
@@ -104,7 +110,20 @@ ipcMain.handle('bookmarks:remove', (e, id) => {
   bookmarks.remove(id);
   if (win) win.webContents.send('bookmarks:updated', bookmarks.getAll());
 });
-ipcMain.handle('bookmarks:import', () => { try { return bookmarks.getAll(); } catch { return []; } });
+ipcMain.handle('bookmarks:import', async () => {
+  // Real import: read a JSON bookmarks file and merge.
+  try {
+    const { canceled, filePaths } = await dialog.showOpenDialog(win || undefined, { title: 'Import bookmarks', properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }, { name: 'All Files', extensions: ['*'] }] });
+    if (canceled || !filePaths || !filePaths[0]) return { ok: false, canceled: true };
+    const fs2 = require('fs');
+    const data = JSON.parse(fs2.readFileSync(filePaths[0], 'utf-8'));
+    const list = Array.isArray(data) ? data : (data.bookmarks || data.roots || []);
+    let added = 0;
+    for (const bm of list) { if (bm && bm.url) { bookmarks.add({ title: bm.title || bm.name || bm.url, url: bm.url }); added++; } }
+    if (win) win.webContents.send('bookmarks:updated', bookmarks.getAll());
+    return { ok: true, added, bookmarks: bookmarks.getAll() };
+  } catch (e) { return { ok: false, error: e.message, bookmarks: bookmarks.getAll() }; }
+});
 
 ipcMain.handle('history:get', (e, q) => {
   try { return q ? history.search(q) : history.getAll(); } catch { return []; }
@@ -121,10 +140,50 @@ ipcMain.handle('config:save', (e, newCfg) => {
   if (tabManager) tabManager.config = config;
   return ok;
 });
-ipcMain.handle('mcp:url', () => (config ? config.mcp.url : 'http://localhost:3030'));
 ipcMain.handle('page:undo', async () => {
-  try { const res = await mcp.handleToolCall('undo_ai_changes', {}); return res; } catch (err) { return { error: err.message }; }
+  try { const res = await tools.handleToolCall('undo_ai_changes', {}); return res; } catch (err) { return { error: err.message }; }
 });
+
+// ---- Assistant (OpenCode SDK, in-process; no MCP server) ----
+ipcMain.handle('assistant:models', async () => {
+  try { return { ok: true, provider: 'opencode', defaultModel: opencode.getDefaultModel(), models: await opencode.listModels() }; }
+  catch (e) { return { ok: false, error: e && e.message ? e.message : String(e), provider: 'opencode', defaultModel: opencode.getDefaultModel(), models: [] }; }
+});
+ipcMain.handle('assistant:defaultModel', async () => {
+  try { return await opencode.getDefaultModelFromHost(); } catch { return opencode.getDefaultModel(); }
+});
+ipcMain.handle('assistant:send', async (e, payload) => {
+  const sender = e.sender;
+  try {
+    const res = await opencode.sendMessage(payload || {});
+    try { sender.send('assistant:event', { type: 'nivora.done', ...res }); } catch {}
+    return { ok: true, ...res };
+  } catch (err) {
+    const msg = err && err.message ? err.message : String(err);
+    try { sender.send('assistant:event', { type: 'nivora.error', error: msg }); } catch {}
+    return { ok: false, error: msg };
+  }
+});
+ipcMain.handle('assistant:subscribe', async (e) => {
+  const sender = e.sender;
+  try {
+    await opencode.subscribeEvents((ev) => { try { sender.send('assistant:event', ev); } catch {} });
+    return { ok: true };
+  } catch (err) { return { ok: false, error: err && err.message ? err.message : String(err) }; }
+});
+ipcMain.handle('assistant:stop', async () => { try { await opencode.stopEvents(); return { ok: true }; } catch { return { ok: false }; } });
+ipcMain.handle('assistant:tool', async (e, { name, args } = {}) => {
+  try { return { ok: true, result: await tools.handleToolCall(name, args || {}) }; }
+  catch (err) { return { ok: false, error: err && err.message ? err.message : String(err) }; }
+});
+ipcMain.handle('assistant:tools', () => tools.TOOLS);
+
+// ---- Cookie import (Netscape cookies.txt) ----
+ipcMain.handle('cookies:import', async () => {
+  try { return await cookies.importCookiesTxt(session.defaultSession, win); }
+  catch (err) { return { ok: false, error: err && err.message ? err.message : String(err) }; }
+});
+ipcMain.handle('cookies:clear', async () => { try { await session.defaultSession.clearStorageData(); return { ok: true }; } catch { return { ok: false }; } });
 
 ipcMain.on('ui:layout', (e, data) => {
   if (tabManager && data && typeof data.topHeight === 'number') {
@@ -236,7 +295,7 @@ async function createWindow() {
       }},
       { label:'Clear Undo Stack', click: ()=> win.webContents.send('page:clearUndo') },
       { type:'separator' },
-      { label:'About Nivora', click: ()=> dialog.showMessageBox(win, { title:'Nivora', message:'Nivora v0.1.0\nExperimental Electron browser\nNodeIntegration: true | contextIsolation: false\nAI: https://opencode.ai/zen/v1/chat/completions (big-pickle)\nMCP: http://127.0.0.1:3030\n\nThis browser deliberately combines Chromium + Node.js.\nWebpages can do require(\"fs\") etc.\n\nUse Assistant devtools panel for AI help.' }) }
+      { label:'About Nivora', click: ()=> dialog.showMessageBox(win, { title:'Nivora', message:'Nivora v0.1.0\nExperimental Electron browser\nnodeIntegration: true | contextIsolation: false | sandbox: false\nAI: OpenCode SDK (@opencode/sdk) — provider "opencode", default model opencode/seaglass-alpha-free\nBrowser tools: 22, dispatched in-process (no MCP server)\n\nThis browser deliberately combines Chromium + Node.js.\nWebpages can do require(\"fs\") etc.\n\nUse Assistant devtools panel for AI help.' }) }
     ]}
   ];
   const menu = Menu.buildFromTemplate(menuTemplate);
@@ -248,7 +307,7 @@ async function createWindow() {
 
   // Tab manager after window ready
   tabManager = new TabManager(win, config);
-  mcp.setTabManager(tabManager);
+  tools.setTabManager(tabManager);
 
   // Handle resize - relayout tabs
   win.on('resize', () => tabManager.handleResize());
@@ -256,12 +315,7 @@ async function createWindow() {
   win.on('maximize', ()=> tabManager.handleResize());
   win.on('unmaximize', ()=> tabManager.handleResize());
 
-  // Start MCP server (separate from AI - AI goes direct to opencode.ai)
-  // MCP stays on localhost for browser tools only - AI is direct HTTPS to opencode.ai
-  const mcpPort = (() => {
-    try { const u = new URL(config.mcp.url); return parseInt(u.port) || 3030; } catch { return 3030; }
-  })();
-  try { mcp.startMcpServer(mcpPort); } catch (e) { console.warn('[main] MCP start retry', e); }
+  // No MCP server: browser tools are dispatched in-process (see src/assistant/tools.js).
 
   // Fallback: ensure extension loaded if pre-load missed (for reloads)
   try {
@@ -295,9 +349,10 @@ async function createWindow() {
   // Global shortcuts fallback (also via menu)
   // Before input handling for tab navigation etc is done via webContents before-input-event per tab
 
-  // Handle window close - clean MCP
+  // Handle window close
   win.on('closed', () => {
     win = null;
+    tabManager = null;
   });
 
   // (IPC handlers already registered at top-level before window creation)
@@ -351,13 +406,13 @@ app.whenReady().then(async () => {
 app.on('window-all-closed', () => {
   // On macOS keep app, but for Nivora browser just quit
   if (process.platform !== 'darwin') {
-    try { mcp.stop(); } catch {}
+    try { opencode.closeHost(); } catch {}
     app.quit();
   }
 });
 
 app.on('before-quit', () => {
-  try { mcp.stop(); } catch {}
+  try { opencode.closeHost(); } catch {}
 });
 
 // Handle second instance: focus window
@@ -366,6 +421,3 @@ app.on('second-instance', () => {
 });
 
 // Protocol handling? Not needed.
-
-// Ensure nodeIntegration warnings suppressed (we want it)
-process.env['ELECTRON_DISABLE_SECURITY_WARNINGS'] = 'true';

@@ -13,7 +13,7 @@
 <body>
 <div id="app">
   <div class="header">
-    <h1>Assistant <span>· ling-3.0-flash-fin-free · <span id="model-label">ling-3.0-flash-fin-free</span></span> <span class="tag" id="mcp-status">MCP: connecting…</span></h1>
+    <h1>Assistant <span>· OpenCode SDK · <span id="model-label">opencode/seaglass-alpha-free</span></span> <span class="tag" id="mcp-status">opencode · connecting…</span></h1>
     <div class="header-actions">
       <button class="btn" id="clear-btn" title="Clear conversation">Clear</button>
       <button class="btn" id="undo-btn" title="Undo last AI change">Undo AI Changes</button>
@@ -24,7 +24,7 @@
     <div class="row"><span class="label">URL:</span><span class="value" id="ctx-url">—</span></div>
     <div class="row"><span class="label">Title:</span><span class="value" id="ctx-title">—</span></div>
     <div class="row"><span class="label">Selected:</span><span class="value" id="ctx-sel">— (select in Elements panel, $0)</span><button id="ctx-refresh">Refresh</button></div>
-    <div class="row" style="font-size:10px; opacity:0.7">AI: <span id="ctx-ai">https://opencode.ai/zen/v1/chat/completions</span> · MCP: <span id="ctx-mcp">http://localhost:3030</span></div>
+    <div class="row" style="font-size:10px; opacity:0.7">AI: <span id="ctx-ai">OpenCode SDK · provider opencode</span> · Tools: <span id="ctx-mcp">in-process (no MCP server)</span></div>
   </div>
 
   <div id="messages"></div>
@@ -38,7 +38,7 @@
       </div>
     </div>
     <div style="font-size:10px; color:var(--muted); display:flex; justify-content:space-between;">
-      <span>Enter to send · Shift+Enter for newline · Tools: <span id="tool-count">…</span> · Streaming SSE with tool accumulation</span>
+      <span>Enter to send · Shift+Enter for newline · Tools: <span id="tool-count">…</span> · in-process OpenCode SDK</span>
       <span id="status">Ready</span>
     </div>
   </div>

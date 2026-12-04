@@ -2,11 +2,11 @@
   "manifest_version": 3,
   "name": "Nivora Assistant",
   "version": "0.1.0",
-  "description": "AI DevTools Assistant for Nivora by Gaster 4432 — direct to OpenCode Zen (big-pickle), MCP browser tools via localhost",
+  "description": "AI DevTools Assistant for Nivora - OpenCode SDK (provider opencode), in-process browser tools (no MCP server)",
   "author": "Gaster 4432",
   "devtools_page": "devtools.html",
   "permissions": [],
-  "host_permissions": ["https://opencode.ai/*", "http://localhost:3030/*", "http://127.0.0.1:3030/*", "http://localhost:49152/*", "http://127.0.0.1:49152/*"],
+  "host_permissions": [],
   "background": {
     "service_worker": "background.js"
   },

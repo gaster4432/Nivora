@@ -17,7 +17,7 @@ npm start
 
 - Keep the experiment: `nodeIntegration: true`, `contextIsolation: false` is intentional. Don't "fix" it without discussion.
 - Small, focused PRs. Open an issue first for big changes.
-- No secrets in PRs — `config/config.json` is gitignored; use `config/config.example.json`.
+- No secrets in PRs — keep `config/config.json` free of keys; use `config/config.example.json`; `cookies.txt` is gitignored.
 - Keep copyright headers (`Copyright (c) 2026 Gaster 4432`) on source files you touch.
 
 ## Commit style

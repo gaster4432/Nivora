@@ -78,14 +78,14 @@ a{color:var(--accent);text-decoration:none}
   <div class="search-shell">
     <div class="search-box">
       <span class="icon">⌕</span>
-      <input id="q" placeholder="Search DuckDuckGo or enter address — Enter to go" autofocus spellcheck="false" autocomplete="off">
+      <input id="q" placeholder="Search Google or enter address — Enter to go" autofocus spellcheck="false" autocomplete="off">
       <button id="go" title="Search">↗</button>
     </div>
     <div class="hint">Press <code style="background:rgba(255,255,255,0.08);padding:1px 5px;border-radius:4px">Enter</code> to search · Most sites expect Chrome — you’re giving them Chrome + Node</div>
   </div>
 
   <div class="quick" id="quick">
-    <div class="tile" data-url="https://duckduckgo.com"><div class="icon-wrap">🦆</div><div class="label">DuckDuckGo</div></div>
+    <div class="tile" data-url="https://www.google.com"><div class="icon-wrap">🔎</div><div class="label">Google</div></div>
     <div class="tile" data-url="https://github.com"><div class="icon-wrap">🐙</div><div class="label">GitHub</div></div>
     <div class="tile" data-url="https://youtube.com"><div class="icon-wrap">▶</div><div class="label">YouTube</div></div>
     <div class="tile" data-url="https://example.com"><div class="icon-wrap">◉</div><div class="label">Example</div></div>
@@ -121,7 +121,7 @@ a{color:var(--accent);text-decoration:none}
   <div class="divider"></div>
 </div>
 <div class="footer">
-  <b>nivora://new-tab</b> · Nivora · dark, centered, no flashbang · Assistant in DevTools (F12 → <b>Assistant</b>) → Big Pickle via <code>https://opencode.ai/zen/v1/chat/completions</code> (or <code>/inference/openai/v1</code>) — no localhost proxy · MCP <code>http://localhost:3030</code> only for page tools<br>
+  <b>nivora://new-tab</b> · Nivora · dark, centered, no flashbang · Assistant in DevTools (F12 → <b>Assistant</b>) → OpenCode SDK, provider <code>opencode</code>, default <code>opencode/seaglass-alpha-free</code> · 22 browser tools in-process (no MCP server)<br>
   <span style="opacity:0.7">F12 for Assistant · Ctrl+T new tab · Ctrl+L address · Ctrl+H history · Ctrl+D bookmark · nivora://new-tab is dark by design.</span>
 </div>
 
@@ -139,14 +139,14 @@ function doSearch(){
   let url=val;
   if(!url.startsWith('http')&&!url.startsWith('nivora://')&&!url.startsWith('file://')){
     if(url.includes('.')&&!url.includes(' ')&&!url.includes(':')) url='https://'+url;
-    else url='https://duckduckgo.com/?q='+encodeURIComponent(url);
+    else url='https://www.google.com/search?q='+encodeURIComponent(url);
   }
   location.href=url;
 }
 q.addEventListener('keydown',e=>{if(e.key==='Enter')doSearch();});
 go.addEventListener('click',doSearch);
 document.querySelectorAll('.tile').forEach(t=>t.addEventListener('click',()=>location.href=t.dataset.url));
-document.getElementById('settings-link').addEventListener('click',e=>{e.preventDefault(); alert('Settings: see browser toolbar ⋮ → Settings or config/config.json\nAI: https://opencode.ai/zen/v1 (big-pickle, no key ok)\nnivora://new-tab is the new tab page, no file://');});
+document.getElementById('settings-link').addEventListener('click',e=>{e.preventDefault(); alert('Settings: see browser toolbar ⋮ → Settings or config/config.json\nAI: OpenCode SDK, provider opencode, default opencode/seaglass-alpha-free\nnivora://new-tab is the new tab page, no file://');});
 
 // Node test
 async function runNodeTest(){

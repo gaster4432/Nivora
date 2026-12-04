@@ -6,7 +6,7 @@
 const { WebContentsView, BrowserView, Menu, clipboard } = require('electron');
 const path = require('path');
 const history = require('./history');
-const mcpServer = require('../mcp/server');
+const mcpServer = require('../assistant/tools');
 
 class TabManager {
   constructor(win, config) {
@@ -58,7 +58,10 @@ class TabManager {
       this.win.webContents.send('tab:loading', { id: wc._tabId, loading: false });
       const u = wc.getURL();
       const t = wc.getTitle();
-      if (u && !u.startsWith('chrome-devtools://')) {
+      // Only record real, user-facing pages; skip internal/blank/data/view-source.
+      if (u && /^(https?|file|nivora):/i.test(u) && !u.startsWith('chrome-devtools://') && !u.startsWith('devtools:')) {
+        // skip the internal new-tab page
+        if (u.startsWith('nivora://new-tab')) return;
         history.add({ url: u, title: t || u });
       }
     });
@@ -89,9 +92,10 @@ class TabManager {
     wc.on('context-menu', (event, params) => {
       const menuTemplate = [];
       if (params.selectionText) {
-        menuTemplate.push({ label: `Search DuckDuckGo for "${params.selectionText.slice(0,20)}"`, click: () => {
+        const se = (this.config && this.config.browser && this.config.browser.searchEngine) || 'https://www.google.com/search?q=%s';
+        menuTemplate.push({ label: `Search for "${params.selectionText.slice(0,20)}"`, click: () => {
           const q = encodeURIComponent(params.selectionText);
-          wc.loadURL(`https://duckduckgo.com/?q=${q}`);
+          wc.loadURL(se.replace('%s', q));
         }});
         menuTemplate.push({ type: 'separator' });
         menuTemplate.push({ role: 'copy' });
@@ -110,8 +114,8 @@ class TabManager {
       menuTemplate.push({ type: 'separator' });
       menuTemplate.push({ role: 'selectAll' });
       menuTemplate.push({ type: 'separator' });
-      menuTemplate.push({ label: 'Back', enabled: canGoBack(), click: () => { if (canGoBack()) wc.goBack(); } });
-      menuTemplate.push({ label: 'Forward', enabled: canGoForward(), click: () => { if (canGoForward()) wc.goForward(); } });
+      menuTemplate.push({ label: 'Back', enabled: canGoBack(), click: () => { if (canGoBack()) { if (wc.navigationHistory) wc.navigationHistory.goBack(); else wc.goBack(); } } });
+      menuTemplate.push({ label: 'Forward', enabled: canGoForward(), click: () => { if (canGoForward()) { if (wc.navigationHistory) wc.navigationHistory.goForward(); else wc.goForward(); } } });
       menuTemplate.push({ label: 'Reload', click: () => wc.reload() });
       menuTemplate.push({ type: 'separator' });
       menuTemplate.push({ label: 'Inspect Element', click: () => {
@@ -159,24 +163,29 @@ class TabManager {
     const entry = { id, view, url: target, title: 'New Tab', loading: true, canGoBack: false, canGoForward: false };
     this.tabs.push(entry);
     const ses = view.webContents.session;
-    try { ses.removeAllListeners('will-download'); } catch (err) {}
-    ses.on('will-download', (e, item, webContents) => {
-      const fileName = item.getFilename();
-      const { app } = require('electron');
-      const fs = require('fs');
-      let savePath = this.config.browser.downloadsPath;
-      if (!savePath) savePath = app.getPath('downloads');
-      try { if (!fs.existsSync(savePath)) fs.mkdirSync(savePath, { recursive:true }); } catch (err) {}
-      const full = path.join(savePath, fileName);
-      item.setSavePath(full);
-      this.win.webContents.send('download:update', { state:'started', filename:fileName, url: item.getURL(), savePath: full, tabId:id });
-      item.on('updated', (evt, state) => {
-        if (state === 'progressing') {
-          if (!item.isPaused()) this.win.webContents.send('download:update', { state:'progress', filename:fileName, received:item.getReceivedBytes(), total:item.getTotalBytes() });
-        } else if (state === 'interrupted') this.win.webContents.send('download:update', { state:'interrupted', filename:fileName });
+    // Attach a SINGLE will-download listener per session (tabs share defaultSession).
+    // (Previously removeAllListeners wiped other tabs' listeners.)
+    if (!ses.__nivoraWillDownload) {
+      ses.__nivoraWillDownload = true;
+      ses.on('will-download', (e, item, webContents) => {
+        const fileName = item.getFilename();
+        const { app } = require('electron');
+        const fs = require('fs');
+        let savePath = this.config.browser.downloadsPath;
+        if (!savePath) savePath = app.getPath('downloads');
+        try { if (!fs.existsSync(savePath)) fs.mkdirSync(savePath, { recursive:true }); } catch (err) {}
+        const full = path.join(savePath, fileName);
+        item.setSavePath(full);
+        const tabId = webContents && webContents._tabId != null ? webContents._tabId : null;
+        this.win.webContents.send('download:update', { state:'started', filename:fileName, url: item.getURL(), savePath: full, tabId });
+        item.on('updated', (evt, state) => {
+          if (state === 'progressing') {
+            if (!item.isPaused()) this.win.webContents.send('download:update', { state:'progress', filename:fileName, received:item.getReceivedBytes(), total:item.getTotalBytes() });
+          } else if (state === 'interrupted') this.win.webContents.send('download:update', { state:'interrupted', filename:fileName });
+        });
+        item.once('done', (evt, state) => this.win.webContents.send('download:update', { state, filename:fileName, savePath: full }));
       });
-      item.once('done', (evt, state) => this.win.webContents.send('download:update', { state, filename:fileName, savePath: full }));
-    });
+    }
     const finalUrl = this.normalizeUrl(target);
     view.webContents.loadURL(finalUrl).catch(()=>{});
     this.switchTo(id);
@@ -191,10 +200,20 @@ class TabManager {
     if (input.startsWith('file://') || input.startsWith('view-source:') || input.startsWith('chrome') || input.startsWith('devtools')) return input;
     if (input.startsWith('http://') || input.startsWith('https://') || input.startsWith('ftp://')) return input;
     if (input.startsWith('about:')) return input;
-    if (input.includes('.') && !input.includes(' ') && !input.includes(':')) {
-      return 'https://' + input;
+    // bare host, optional :port and /path (incl. `localhost`, IPv4), no spaces, no scheme
+    if (!input.includes(' ') && !input.includes('://')) {
+      const m = input.match(/^([a-z0-9.-]+)(:\d+)?(\/.*)?$/i);
+      if (m) {
+        const host = m[1];
+        const looksHost = host.includes('.') || host.toLowerCase() === 'localhost' || /^\d+\.\d+\.\d+\.\d+$/.test(host);
+        if (looksHost) {
+          // use http for localhost / IPv4 / :port targets, https otherwise
+          const scheme = (host.toLowerCase() === 'localhost' || /^\d+\.\d+\.\d+\.\d+$/.test(host) || m[2]) ? 'http' : 'https';
+          return scheme + '://' + input;
+        }
+      }
     }
-    const se = this.config.browser.searchEngine || 'https://duckduckgo.com/?q=%s';
+    const se = this.config.browser.searchEngine || 'https://www.google.com/search?q=%s';
     return se.replace('%s', encodeURIComponent(input));
   }
 
@@ -264,7 +283,7 @@ class TabManager {
   }
   closeTab(id) {
     const idx = this.tabs.findIndex(t=>t.id===id);
-    if (idx===-1) return;
+    if (idx===-1) return false;
     const tab = this.tabs[idx];
     try {
       if (this.isViewSupported()) {
@@ -285,6 +304,7 @@ class TabManager {
       }
     }
     this.notifyTabs();
+    return true;
   }
   navigate(id, url) {
     const tab = this.getTab(id || this.activeId);
@@ -299,14 +319,14 @@ class TabManager {
     if (!tab) return;
     const wc = tab.view.webContents;
     const can = wc.navigationHistory ? wc.navigationHistory.canGoBack() : wc.canGoBack();
-    if (can) wc.goBack();
+    if (can) { if (wc.navigationHistory) wc.navigationHistory.goBack(); else wc.goBack(); }
   }
   goForward(id) {
     const tab = this.getTab(id || this.activeId);
     if (!tab) return;
     const wc = tab.view.webContents;
     const can = wc.navigationHistory ? wc.navigationHistory.canGoForward() : wc.canGoForward();
-    if (can) wc.goForward();
+    if (can) { if (wc.navigationHistory) wc.navigationHistory.goForward(); else wc.goForward(); }
   }
   reload(id) {
     const tab = this.getTab(id || this.activeId);
@@ -318,7 +338,8 @@ class TabManager {
   }
   duplicate(id) {
     const tab = this.getTab(id || this.activeId);
-    if (tab) this.createTab(tab.view.webContents.getURL());
+    if (!tab) return null;
+    return this.createTab(tab.view.webContents.getURL());
   }
   notifyTabs() {
     const tryCan = (wc, fn) => { try { return wc.navigationHistory ? wc.navigationHistory[fn]() : wc[fn](); } catch (err) { return false; } };
