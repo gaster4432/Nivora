@@ -195,6 +195,10 @@ ipcMain.on('ui:layout', (e, data) => {
 ipcMain.on('ui:bookmarksVisibility', (e, visible) => {
   if (tabManager) tabManager.setBookmarksVisible(visible);
 });
+// A modal/menu is open: collapse the tab view so the HTML overlay isn't clipped.
+ipcMain.on('ui:modal', (e, visible) => {
+  if (tabManager) tabManager.setOverlayVisible(visible);
+});
 
 async function createWindow() {
   config = loadConfig();

@@ -17,6 +17,7 @@ class TabManager {
     this.nextId = 1;
     this.headerHeight = 110;
     this.bookmarksVisible = true;
+    this.overlayVisible = false; // modal/menu open — collapse tab view so HTML overlays aren't clipped
   }
 
   isViewSupported() {
@@ -260,12 +261,23 @@ class TabManager {
     this.notifyTabs();
     this.win.webContents.send('tab:switched', { id, url: tab.url });
   }
+  setOverlayVisible(v) {
+    const next = !!v;
+    if (this.overlayVisible === next) return;
+    this.overlayVisible = next;
+    this.layout();
+  }
   layout() {
     const view = this.getCurrentView();
     if (!view) return;
     const bounds = this.win.getContentBounds();
     const top = this.headerHeight || 110;
-    const rect = { x: 0, y: top, width: bounds.width, height: Math.max(0, bounds.height - top) };
+    // WebContentsView children render ABOVE the browser UI web contents, so
+    // any HTML overlay extending below the header gets clipped. Collapse the
+    // view while a modal/menu is open, then restore it on close.
+    const rect = this.overlayVisible
+      ? { x: 0, y: top, width: bounds.width, height: 0 }
+      : { x: 0, y: top, width: bounds.width, height: Math.max(0, bounds.height - top) };
     try {
       view.setBounds(rect);
       if (view.setAutoResize) view.setAutoResize({ width:true, height:true });

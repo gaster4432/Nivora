@@ -37,6 +37,17 @@ function updateLayoutHeight() {
 // Use exposed API
 const api = window.browserAPI;
 
+// Keep the tab view (WebContentsView child) collapsed while any HTML modal is
+// open, otherwise it renders above the browser UI and clips the overlay.
+let __overlayOpen = false;
+function syncOverlay() {
+  try {
+    const v = !!document.querySelector('.modal.show');
+    if (v !== __overlayOpen) { __overlayOpen = v; if (api && api.setOverlay) api.setOverlay(v); }
+  } catch {}
+}
+setInterval(syncOverlay, 60);
+
 async function init() {
   try {
     config = await api.getConfig();

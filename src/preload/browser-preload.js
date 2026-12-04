@@ -60,6 +60,7 @@ contextBridge.exposeInMainWorld('browserAPI', {
   // Layout
   reportLayout: (h) => ipcRenderer.send('ui:layout', { topHeight: h }),
   setBookmarksVisibility: (v) => ipcRenderer.send('ui:bookmarksVisibility', v),
+  setOverlay: (v) => ipcRenderer.send('ui:modal', !!v),
 
   // Events from main
   onTabsUpdated: (cb) => ipcRenderer.on('tabs:updated', (e, d) => cb(d)),
